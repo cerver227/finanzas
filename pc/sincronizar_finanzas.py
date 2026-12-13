@@ -4,7 +4,7 @@
 2. Los inserta en la hoja Gastos con Cruce/insertar/insertar_filas.py (el mismo que usan las
    actualizaciones), después de guardar una copia en Respaldos/. Si el Excel está abierto, no toca nada.
 3. Los marca como "pasados" en la nube (allá se borran a los 7 días).
-4. Sube el catálogo de cómo anotás (combinaciones de tipo/categoría/razón/dónde/cuenta, SIN montos)
+4. Sube el catálogo de cómo anotás (combinaciones de tipo/categoría/razón/dónde/cuenta, con el último monto de cada una para los atajos; a la IA no van montos)
    para que la IA del celular escriba igual que vos.
 
 Uso:  python sincronizar_finanzas.py [--probar] [--solo-catalogo]

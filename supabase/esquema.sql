@@ -5,7 +5,7 @@
 --  Idea: el celular deja acá los movimientos que cargaste ("pendientes"); la compu
 --  los pasa a Finanzas.xlsm y los marca como "pasados" (se borran a los 7 días).
 --  La compu también sube un "catálogo" (cómo anotás: categorías, razones, lugares,
---  cuentas; sin montos) para que la IA escriba igual que vos.
+--  cuentas; solo el último monto de cada combinación, para los atajos) para que la IA escriba igual que vos.
 --
 --  Seguridad:
 --  - El esquema "finanzas" NO está expuesto a la API: nadie puede leer sus tablas directo.
@@ -49,7 +49,7 @@ create table if not exists finanzas.movimientos (
 alter table finanzas.movimientos add column if not exists devolucion boolean not null default false;
 create index if not exists fin_mov_estado on finanzas.movimientos (user_id, estado, fecha);
 
--- Catálogo de cómo anotás (lo arma la compu desde Finanzas.xlsm). Sin montos.
+-- Catálogo de cómo anotás (lo arma la compu desde Finanzas.xlsm). Solo el último monto de cada combinación.
 create table if not exists finanzas.catalogo (
   user_id      uuid primary key references auth.users on delete cascade,
   datos        jsonb not null default '{}',
