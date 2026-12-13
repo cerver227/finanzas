@@ -230,7 +230,8 @@ function completar(f) {
     categoria: f.categoria || '', razon: f.razon || '', donde: f.donde || '', donde2: f.donde2 || '',
     localidad: f.localidad ?? '', monto: Number(f.monto) > 0 ? Math.round(Number(f.monto) * 100) / 100 : 0,
     moneda: f.moneda === 'USD' ? 'USD' : 'ARS', cuenta: f.cuenta || '', cuenta_destino: f.cuenta_destino || '',
-    nota: f.nota || '', dictado: f.dictado || '', dudas: f.dudas || '',
+    nota: f.nota || '', dictado: f.dictado || '',
+    dudas: (f.dudas || '').split(/\s*[;·]\s*/).filter(d => !(/localidad/i.test(d) && norm(f.localidad || '') === norm(localidadDef()))).join('; '),
     devolucion: f.tipo === 'Gasto' && (f.devolucion === true || f.devolucion === 'true'),
   };
   if (m.tipo === 'Transferencia') { m.categoria = m.razon = 'Transferencia'; m.donde = m.donde2 = ''; }

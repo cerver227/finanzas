@@ -56,7 +56,7 @@ Reglas:
 - cuenta: tiene que ser una de las CUENTAS conocidas, escrita igual. Interpretá: "mercado pago"/"MP" = la de Mercado Pago; "la visa"/"tarjeta de crédito"/"la tarjeta" = la de crédito; "la tarjeta de mercado pago"/"mercado crédito" = la de Mercado Crédito; "efectivo"/"cash"/"billetes" = Efectivo. Si no dice con qué pagó, usá la cuenta más usada para esa combinación en los ejemplos y mencionalo en "dudas".
 - cuenta_destino: solo en Transferencia (la cuenta que recibe; "cuenta" es la que manda). En Gasto e Ingreso, "".
 - En Transferencia: categoria y razon "Transferencia", donde y donde2 "".
-- localidad: la de los ejemplos (casi siempre la ciudad donde vive) salvo que diga que estaba en otro lado.
+- localidad: la primera de LOCALIDADES (donde vive) salvo que diga que estaba en otro lado. Usarla por defecto es lo normal: NUNCA lo menciones en "dudas".
 - nota: algo corto que quiera recordar y no entra en otros campos. "" si no hay.
 - dudas: en pocas palabras, lo que supusiste o no quedó claro (ej. "no dijo con qué pagó: puse MP"). "" si está todo claro.
 - Campos de texto que no correspondan: "" (string vacío).`;
