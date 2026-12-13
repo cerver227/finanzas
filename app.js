@@ -297,9 +297,24 @@ function encolar(lista) {
 function atajos() {
   const desde = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
   // Sin transferencias, devoluciones ni lo que Claude carga solo (hoja Automáticos); un atajo por cada texto visible
-  const vistos = new Set();
-  return combos().filter(c => c.t !== 'Transferencia' && !c.dev && !c.auto && c.u >= desde).sort((a, b) => b.n - a.n)
-    .filter(c => { const k = etiquetaAtajo(c); if (vistos.has(k)) return false; vistos.add(k); return true; }).slice(0, 14);
+  // Un atajo por gasto (sin importar la cuenta): trae la cuenta y el monto de la última vez
+  const grupos = new Map();
+  for (const c of combos()) {
+    if (c.t === 'Transferencia' || c.dev || c.auto || c.u < desde) continue;
+    const k = [c.t, c.c, c.r, c.d, c.d2].map(norm).join('|');
+    const g = grupos.get(k);
+    if (!g) grupos.set(k, { ...c, n1: c.n });
+    // Manda la última vez, pero una cuenta usada una sola vez no le gana a una habitual
+    else { const n = g.n + c.n; const mejor = (c.n > 1) !== (g.n1 > 1) ? c.n > 1 : c.u > g.u; if (mejor) Object.assign(g, c, { n1: c.n }); g.n = n; }
+  }
+  return [...grupos.values()].map(ultimoDeLaApp).sort((a, b) => b.n - a.n).slice(0, 14);
+}
+// Si lo cargaste en la app después de la última sincronización, manda lo de la app
+function ultimoDeLaApp(c) {
+  const k = [c.t, c.c, c.r, c.d, c.d2].map(norm).join('|');
+  const m = (L.movs || []).filter(x => !x.devolucion && [x.tipo, x.categoria, x.razon, x.donde, x.donde2].map(norm).join('|') === k && x.fecha >= c.u)
+    .sort((a, b) => (b.fecha + (b.creado || '')).localeCompare(a.fecha + (a.creado || '')))[0];
+  return m ? { ...c, cta: m.cuenta || c.cta, m: m.monto, mon: m.moneda, l: m.localidad || c.l } : c;
 }
 const etiquetaAtajo = c => `${c.t === 'Ingreso' ? '+ ' : ''}${esc(c.r && c.r !== c.c ? `${c.c} · ${c.r}` : c.c)}${c.d && c.d !== c.c ? ` <small>${esc(c.d2 && c.d2 !== c.d ? c.d2 : c.d)}</small>` : ''} <small>· ${esc(c.cta)}</small>`;
 function pintarAtajos() {
@@ -309,7 +324,7 @@ function pintarAtajos() {
   $('atajos').onclick = e => {
     const b = e.target.closest('.chip'); if (!b) return;
     const c = a[+b.dataset.i];
-    abrirEditor(completar({ tipo: c.t, categoria: c.c, razon: c.r, donde: c.d, donde2: c.d2, localidad: c.l, cuenta: c.cta }), { modo: 'nuevo', foco: 'monto' });
+    abrirEditor(completar({ tipo: c.t, categoria: c.c, razon: c.r, donde: c.d, donde2: c.d2, localidad: c.l, cuenta: c.cta, monto: c.m, moneda: c.mon }), { modo: 'nuevo', foco: 'monto' });
   };
   $('cat-info').textContent = L.cat?.actualizado
     ? `Catálogo de la planilla: ${combos().length} combinaciones · actualizado ${new Date(L.cat.actualizado).toLocaleDateString('es-AR')}`
@@ -333,7 +348,7 @@ function abrirEditor(m, opc) {
   $('e-dudas').textContent = m.dudas ? '⚠ ' + m.dudas : ''; $('e-dudas').classList.toggle('hidden', !m.dudas);
   pintarEditor();
   $('modal').classList.remove('hidden');
-  if (opc.foco === 'monto') setTimeout(() => $('e-monto').focus(), 50);
+  if (opc.foco === 'monto') setTimeout(() => { $('e-monto').focus(); $('e-monto').select(); }, 50);
 }
 function leerEditor() {
   for (const k of ['categoria', 'razon', 'donde', 'donde2', 'localidad', 'nota', 'fecha']) E[k] = $('e-' + k).value.trim();

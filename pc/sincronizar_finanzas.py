@@ -69,18 +69,21 @@ def leer_automaticos(wb):
         r = ['' if v is None else str(v).strip() for v in r]
         if cols is None:
             if 'Tipo' in r and 'Categoría' in r:
-                cols = {k: r.index(k) for k in ('Qué', 'Tipo', 'Categoría', 'Razón', 'Cuenta') if k in r}
+                cols = {k: r.index(k) for k in ('Qué', 'Tipo', 'Categoría', 'Razón', 'Dónde', 'Dónde 2', 'Cuenta') if k in r}
             continue
         if not r[cols['Tipo']] or r[cols['Tipo']] not in TIPOS:
             continue
-        partes = lambda v: [x.strip() for x in v.replace('→', '/').split('/') if x.strip()]
-        out.append(dict(que=r[cols.get('Qué', 0)], t=r[cols['Tipo']], c=r[cols['Categoría']],
-                        r=partes(r[cols['Razón']]), cta=partes(r[cols['Cuenta']])))
+        partes = lambda v: [x.strip() for x in v.replace('→', '/').split('/') if x.strip() and not x.strip().startswith('(')]
+        col = lambda k: r[cols[k]] if k in cols else ''
+        out.append(dict(que=col('Qué'), t=col('Tipo'), c=col('Categoría'), r=partes(col('Razón')),
+                        d=partes(col('Dónde')), d2=partes(col('Dónde 2')), cta=partes(col('Cuenta'))))
     return out
 
 
-def es_automatico(autos, t, c, r, cta):
-    return any(a['t'] == t and a['c'] == c and (not a['r'] or r in a['r']) and (not a['cta'] or cta in a['cta']) for a in autos)
+def es_automatico(autos, t, c, r, d, d2):
+    # Sin mirar la cuenta: si lo carga Claude, no va en los atajos con ninguna cuenta
+    ok = lambda v, lista: not lista or v in lista
+    return any(a['t'] == t and a['c'] == c and ok(r, a['r']) and ok(d, a['d']) and ok(d2, a['d2']) for a in autos)
 
 
 def filas_gastos(wb):
@@ -218,6 +221,12 @@ def subir_catalogo():
         k = (tipo, txt(r[3]), txt(r[4]), txt(r[5]), txt(r[6]), txt(r[7]), cuenta, dev)
         c = combos.get(k) or {'n': 0, 'u': ''}
         c['n'] += 1
+        if f.isoformat() >= c['u']:
+            # Monto de la última vez (para que el atajo venga con ese valor)
+            usd = r[9] if isinstance(r[9], (int, float)) and r[9] else None
+            val = usd if usd is not None else (ars if isinstance(ars, (int, float)) else None)
+            if val is not None:
+                c['m'], c['mon'] = round(abs(val), 2), 'USD' if usd is not None else 'ARS'
         c['u'] = max(c['u'], f.isoformat())
         combos[k] = c
     # Lo más usado y lo más reciente primero; tope para que no pese
@@ -228,7 +237,7 @@ def subir_catalogo():
         'tipos': list(TIPOS),
         'cuentas': [c for c, _ in cuentas.most_common()],
         'localidades': [l for l, _ in localidades.most_common(20)],
-        'combos': [dict(t=k[0], c=k[1], r=k[2], d=k[3], d2=k[4], l=k[5], cta=k[6], dev=k[7], auto=int(not k[7] and es_automatico(autos, k[0], k[1], k[2], k[6])), n=v['n'], u=v['u']) for k, v in lista],
+        'combos': [dict(t=k[0], c=k[1], r=k[2], d=k[3], d2=k[4], l=k[5], cta=k[6], dev=k[7], auto=int(not k[7] and es_automatico(autos, k[0], k[1], k[2], k[3], k[4])), n=v['n'], u=v['u'], m=v.get('m'), mon=v.get('mon', 'ARS')) for k, v in lista],
         'automaticos': [a['que'] for a in autos],
     }
     if PROBAR:
@@ -236,7 +245,7 @@ def subir_catalogo():
         print('Automáticos fuera de los atajos:', sorted({'%s · %s · %s' % (c['c'], c['r'], c['cta']) for c in datos['combos'] if c['auto']}))
         return
     rpc('fin_pc_catalogo', token=TOKEN, datos=datos)
-    print('Catálogo actualizado en la nube: %d combinaciones, %d cuentas, %d automáticos fuera de los atajos (sin montos).' % (len(datos['combos']), len(datos['cuentas']), sum(c['auto'] for c in datos['combos'])))
+    print('Catálogo actualizado en la nube: %d combinaciones, %d cuentas, %d automáticos fuera de los atajos.' % (len(datos['combos']), len(datos['cuentas']), sum(c['auto'] for c in datos['combos'])))
 
 
 if __name__ == '__main__':
