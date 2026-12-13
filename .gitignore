@@ -7,3 +7,4 @@ token*.txt
 *.csv
 __pycache__/
 zz_*
+*.log

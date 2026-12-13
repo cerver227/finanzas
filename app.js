@@ -489,8 +489,9 @@ function pintarLista() {
   const excel = (L.cat?.recientes || []).map((x, i) => ({ fecha: x.f, html: filaExcelHTML(x), orden: 2, i }));
   const ms = [...app, ...excel].sort((a, b) => b.fecha.localeCompare(a.fecha) || a.orden - b.orden || (b.i ?? 0) - (a.i ?? 0));
   $('lista-info').textContent = L.cat?.recientes
-    ? `Lo del Excel está al ${new Date(foto).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })} (la última vez que corriste el sincronizador en la compu).`
-    : 'Cuando corras el sincronizador en la compu, acá también vas a ver lo que ya está en el Excel.';
+    ? `Lo del Excel está al ${new Date(foto).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}.`
+    : 'Cuando la compu sincronice, acá también vas a ver lo que ya está en el Excel.';
+  pintarEstadoPC();
   if (!ms.length) { $('lista').innerHTML = '<div class="empty">No hay nada cargado.</div>'; return; }
   let html = '', dia = null;
   for (const m of ms) {
@@ -555,7 +556,21 @@ function pintarTabla() {
   $('tabla-mas').classList.toggle('hidden', filas.length <= TABLA_N);
 }
 $('tabla-mas').onclick = () => { TABLA_N += 50; pintarTabla(); };
-function pintarTodo() { pintarAtajos(); pintarLista(); pintarCola(); pintarTabla(); }
+// Cómo está la compu que pasa todo al Excel (lo informa ella cada 15 min y en cada cambio)
+function estadoPC() {
+  const e = L.cat?.estado_pc; if (!e?.visto) return { txt: '', mal: false };
+  const min = Math.round((Date.now() - new Date(e.visto)) / 60000);
+  const hace = min < 1 ? 'recién' : min < 60 ? `hace ${min} min` : min < 48 * 60 ? `hace ${Math.round(min / 60)} h` : `hace ${Math.round(min / 1440)} días`;
+  if (min > 35) return { txt: `🖥️ La compu no se conecta desde ${hace} (¿apagada?). Lo que cargues queda esperando y se pasa solo cuando la prendas.`, mal: true };
+  if (e.error) return { txt: `⚠️ La compu no pudo pasar al Excel: ${e.error}`, mal: true };
+  if (e.esperando_excel) return { txt: `⏳ La compu está esperando que cierres Finanzas.xlsm para pasar ${e.pendientes || ''} movimiento(s).`, mal: true };
+  return { txt: `🖥️ Compu conectada · revisó ${hace}. Lo que cargues pasa al Excel en segundos.`, mal: false };
+}
+function pintarEstadoPC() {
+  const { txt, mal } = estadoPC();
+  for (const id of ['pc-estado', 'pc-estado-2']) { const el = $(id); if (!el) continue; el.textContent = txt; el.classList.toggle('hidden', !txt); el.classList.toggle('mal', mal); }
+}
+function pintarTodo() { pintarAtajos(); pintarLista(); pintarCola(); pintarTabla(); pintarEstadoPC(); }
 
 /* ================= Navegación y login ================= */
 document.querySelector('nav').onclick = e => {

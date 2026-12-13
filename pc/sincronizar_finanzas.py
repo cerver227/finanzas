@@ -218,8 +218,9 @@ def recientes(filas, hoy):
     return out
 
 
-def subir_catalogo():
-    wb = leer_libro(XLSM)
+def subir_catalogo(path=None):
+    """path: leer otra copia del Excel (sirve para leerlo aunque esté abierto)."""
+    wb = leer_libro(path or XLSM)
     filas = filas_gastos(wb, max_col=34)
     autos = leer_automaticos(wb)
     wb.close()

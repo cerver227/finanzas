@@ -141,7 +141,8 @@ language plpgsql stable security definer set search_path = finanzas, public as $
 declare d jsonb;
 begin
   if not finanzas.es_duenio() then raise exception 'NO_AUTORIZADO'; end if;
-  select jsonb_set(datos, '{actualizado}', to_jsonb(actualizado)) into d from finanzas.catalogo where user_id = auth.uid();
+  select jsonb_set(datos, '{actualizado}', to_jsonb(actualizado)) || jsonb_build_object('estado_pc', estado_pc) into d
+    from finanzas.catalogo where user_id = auth.uid();
   return coalesce(d, '{}'::jsonb);
 end $$;
 
@@ -207,8 +208,49 @@ revoke all on function public.fin_es_duenio(), public.fin_listar(), public.fin_g
   public.fin_catalogo(), public.fin_usar_ia(int,int) from public, anon;
 grant execute on function public.fin_es_duenio(), public.fin_listar(), public.fin_guardar(jsonb), public.fin_borrar(text[]),
   public.fin_catalogo(), public.fin_usar_ia(int,int) to authenticated;
-revoke all on function public.fin_pc_bajar(text), public.fin_pc_marcar(text,text[]), public.fin_pc_catalogo(text,jsonb) from public;
-grant execute on function public.fin_pc_bajar(text), public.fin_pc_marcar(text,text[]), public.fin_pc_catalogo(text,jsonb) to anon, authenticated;
+-- ---------------------------------------------------------------------
+-- Aviso a la compu (Supabase Realtime): cuando el celular guarda algo pendiente, la base manda
+-- un aviso SIN DATOS ("hay algo nuevo") por un canal de nombre secreto que solo conoce la compu.
+-- La compu mantiene abierta la conexión (la inicia ella) y al recibirlo baja los movimientos con su token.
+-- ---------------------------------------------------------------------
+create table if not exists finanzas.aviso (
+  id     int primary key default 1 check (id = 1),
+  topic  text not null                 -- nombre secreto del canal (se carga a mano, ver ÚLTIMO PASO)
+);
+alter table finanzas.aviso enable row level security;
+revoke all on finanzas.aviso from public, anon, authenticated;
+
+create or replace function finanzas.avisar_pc() returns trigger
+language plpgsql security definer set search_path = finanzas, public as $$
+declare t text;
+begin
+  select topic into t from finanzas.aviso where id = 1;
+  if t is not null then
+    begin
+      perform realtime.send('{}'::jsonb, 'nuevo', t, false);
+    exception when others then null;   -- si Realtime falla, guardar igual (la compu revisa cada 15 min)
+    end;
+  end if;
+  return null;
+end $$;
+drop trigger if exists fin_mov_avisar on finanzas.movimientos;
+create trigger fin_mov_avisar after insert or update on finanzas.movimientos
+  for each row when (new.estado = 'pendiente') execute function finanzas.avisar_pc();
+
+-- Estado de la compu (para que la app muestre si está conectada y si algo falló)
+alter table finanzas.catalogo add column if not exists estado_pc jsonb;
+create or replace function public.fin_pc_estado(token text, estado jsonb) returns boolean
+language plpgsql security definer set search_path = finanzas, public as $$
+begin
+  if not finanzas.token_ok(token) then raise exception 'TOKEN_INVALIDO'; end if;
+  insert into finanzas.catalogo (user_id, estado_pc)
+    select user_id, estado || jsonb_build_object('visto', now()) from finanzas.duenio
+    on conflict (user_id) do update set estado_pc = excluded.estado_pc;
+  return true;
+end $$;
+
+revoke all on function public.fin_pc_bajar(text), public.fin_pc_marcar(text,text[]), public.fin_pc_catalogo(text,jsonb), public.fin_pc_estado(text,jsonb) from public;
+grant execute on function public.fin_pc_bajar(text), public.fin_pc_marcar(text,text[]), public.fin_pc_catalogo(text,jsonb), public.fin_pc_estado(text,jsonb) to anon, authenticated;
 revoke all on function finanzas.es_duenio(), finanzas.token_ok(text) from public;
 
 -- =====================================================================
@@ -216,4 +258,5 @@ revoke all on function finanzas.es_duenio(), finanzas.token_ok(text) from public
 --  insert into finanzas.duenio (user_id)
 --    select id from auth.users where lower(email) = lower('TU_EMAIL@gmail.com') on conflict do nothing;
 --  insert into finanzas.token_pc (hash) values (encode(extensions.digest('EL_TOKEN', 'sha256'), 'hex'));
+--  insert into finanzas.aviso (id, topic) values (1, 'NOMBRE_SECRETO_DEL_CANAL') on conflict (id) do update set topic = excluded.topic;
 -- =====================================================================

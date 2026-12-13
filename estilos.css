@@ -108,3 +108,5 @@ nav button.on{color:var(--accent);font-weight:600}
 #tabla .neg{color:var(--income)}
 #tabla tr.pend td{background:#fff7ed}
 @media (prefers-color-scheme:dark){#tabla tr.pend td{background:#2a2117}}
+.pc-estado{font-size:13px;color:var(--muted);margin:8px 2px}
+.pc-estado.mal{color:var(--warn)}
