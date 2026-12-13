@@ -60,6 +60,29 @@ def leer_libro(path):
     return openpyxl.load_workbook(path, read_only=True, data_only=True)
 
 
+def leer_automaticos(wb):
+    """Hoja Automáticos: lo que Claude carga solo (no hace falta anotarlo a mano)."""
+    if 'Automáticos' not in wb.sheetnames:
+        return []
+    out, cols = [], None
+    for r in wb['Automáticos'].iter_rows(max_col=10, values_only=True):
+        r = ['' if v is None else str(v).strip() for v in r]
+        if cols is None:
+            if 'Tipo' in r and 'Categoría' in r:
+                cols = {k: r.index(k) for k in ('Qué', 'Tipo', 'Categoría', 'Razón', 'Cuenta') if k in r}
+            continue
+        if not r[cols['Tipo']] or r[cols['Tipo']] not in TIPOS:
+            continue
+        partes = lambda v: [x.strip() for x in v.replace('→', '/').split('/') if x.strip()]
+        out.append(dict(que=r[cols.get('Qué', 0)], t=r[cols['Tipo']], c=r[cols['Categoría']],
+                        r=partes(r[cols['Razón']]), cta=partes(r[cols['Cuenta']])))
+    return out
+
+
+def es_automatico(autos, t, c, r, cta):
+    return any(a['t'] == t and a['c'] == c and (not a['r'] or r in a['r']) and (not a['cta'] or cta in a['cta']) for a in autos)
+
+
 def filas_gastos(wb):
     ws = wb['Gastos']
     out = []
@@ -172,6 +195,7 @@ def pasar_al_excel():
 def subir_catalogo():
     wb = leer_libro(XLSM)
     filas = filas_gastos(wb)
+    autos = leer_automaticos(wb)
     wb.close()
     hoy = dt.date.today()
     desde = hoy - dt.timedelta(days=730)
@@ -204,13 +228,15 @@ def subir_catalogo():
         'tipos': list(TIPOS),
         'cuentas': [c for c, _ in cuentas.most_common()],
         'localidades': [l for l, _ in localidades.most_common(20)],
-        'combos': [dict(t=k[0], c=k[1], r=k[2], d=k[3], d2=k[4], l=k[5], cta=k[6], dev=k[7], n=v['n'], u=v['u']) for k, v in lista],
+        'combos': [dict(t=k[0], c=k[1], r=k[2], d=k[3], d2=k[4], l=k[5], cta=k[6], dev=k[7], auto=int(not k[7] and es_automatico(autos, k[0], k[1], k[2], k[6])), n=v['n'], u=v['u']) for k, v in lista],
+        'automaticos': [a['que'] for a in autos],
     }
     if PROBAR:
         print('Catálogo (prueba): %d combinaciones, %d cuentas. No se subió.' % (len(datos['combos']), len(datos['cuentas'])))
+        print('Automáticos fuera de los atajos:', sorted({'%s · %s · %s' % (c['c'], c['r'], c['cta']) for c in datos['combos'] if c['auto']}))
         return
     rpc('fin_pc_catalogo', token=TOKEN, datos=datos)
-    print('Catálogo actualizado en la nube: %d combinaciones, %d cuentas (sin montos).' % (len(datos['combos']), len(datos['cuentas'])))
+    print('Catálogo actualizado en la nube: %d combinaciones, %d cuentas, %d automáticos fuera de los atajos (sin montos).' % (len(datos['combos']), len(datos['cuentas']), sum(c['auto'] for c in datos['combos'])))
 
 
 if __name__ == '__main__':

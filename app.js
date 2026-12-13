@@ -295,12 +295,16 @@ function encolar(lista) {
 /* ================= Atajos ================= */
 function atajos() {
   const desde = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
-  return combos().filter(c => c.t !== 'Transferencia' && !c.dev && c.u >= desde).sort((a, b) => b.n - a.n).slice(0, 14);
+  // Sin transferencias, devoluciones ni lo que Claude carga solo (hoja Automáticos); un atajo por cada texto visible
+  const vistos = new Set();
+  return combos().filter(c => c.t !== 'Transferencia' && !c.dev && !c.auto && c.u >= desde).sort((a, b) => b.n - a.n)
+    .filter(c => { const k = etiquetaAtajo(c); if (vistos.has(k)) return false; vistos.add(k); return true; }).slice(0, 14);
 }
+const etiquetaAtajo = c => `${c.t === 'Ingreso' ? '+ ' : ''}${esc(c.r && c.r !== c.c ? `${c.c} · ${c.r}` : c.c)}${c.d && c.d !== c.c ? ` <small>${esc(c.d2 && c.d2 !== c.d ? c.d2 : c.d)}</small>` : ''} <small>· ${esc(c.cta)}</small>`;
 function pintarAtajos() {
   const a = atajos();
   $('atajos-wrap').classList.toggle('hidden', !a.length);
-  $('atajos').innerHTML = a.map((c, i) => `<button class="chip" data-i="${i}">${c.t === 'Ingreso' ? '+ ' : ''}${esc(c.r && c.r !== c.c ? `${c.c} · ${c.r}` : c.c)}${c.d && c.d !== c.c ? ` <small>${esc(c.d2 && c.d2 !== c.d ? c.d2 : c.d)}</small>` : ''} <small>· ${esc(c.cta)}</small></button>`).join('');
+  $('atajos').innerHTML = a.map((c, i) => `<button class="chip" data-i="${i}">${etiquetaAtajo(c)}</button>`).join('');
   $('atajos').onclick = e => {
     const b = e.target.closest('.chip'); if (!b) return;
     const c = a[+b.dataset.i];
