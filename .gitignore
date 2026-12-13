@@ -1,0 +1,8 @@
+# Nunca al repo: configuración de la compu, tokens y datos
+pc/config_pc.json
+*.token
+token*.txt
+*.xlsm
+*.xlsx
+*.csv
+__pycache__/

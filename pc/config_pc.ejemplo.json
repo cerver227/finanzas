@@ -1,0 +1,6 @@
+{
+  "carpeta": "C:/Users/<vos>/Desktop/General/Excel/Yo/Inversion",
+  "supabase_url": "https://<proyecto>.supabase.co",
+  "anon_key": "<la misma anon key pública de config.js>",
+  "token_archivo": "C:/Users/<vos>/.mis_finanzas/token.txt"
+}

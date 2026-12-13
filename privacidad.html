@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacidad · Mis Finanzas</title>
+<style>
+:root{--bg:#f6f7f9;--text:#16181d;--muted:#6b7280;--accent:#1e40af}
+@media (prefers-color-scheme: dark){:root{--bg:#0f1115;--text:#eef0f3;--muted:#9aa1ad;--accent:#93b4ff}}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:640px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:24px}h2{font-size:17px;margin-top:28px}
+a{color:var(--accent)} .muted{color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+<h1>Privacidad de Mis Finanzas</h1>
+<p class="muted">Última actualización: diciembre de 2026</p>
+<p>Mis Finanzas es una app personal y privada: solo funciona con la cuenta de Google de su dueño.</p>
+
+<h2>Qué datos se guardan y dónde</h2>
+<ul>
+  <li>De tu cuenta de Google: solo lo necesario para identificarte.</li>
+  <li>Los movimientos que cargás (fecha, tipo, categoría, razón, dónde, localidad, monto, cuenta, nota y el texto que dictaste) quedan en una base de datos de Supabase hasta que tu computadora los pasa a tu planilla. Después se borran de la nube a los 7 días.</li>
+  <li>Un catálogo de cómo anotás (combinaciones de categorías, razones, lugares y cuentas, <b>sin montos</b>), para que la IA escriba igual que vos.</li>
+</ul>
+<p>Esos datos están en un espacio aparte de la base, al que no se puede acceder directamente: solo responde a tu cuenta o a tu computadora (con una clave que existe solo ahí).</p>
+
+<h2>Dictado e IA</h2>
+<p>El micrófono usa el dictado de tu teléfono (el servicio de voz de Google o Apple): no se graba ni se envía audio a esta app. Cuando tocás ↑, el <b>texto</b> que escribiste o dictaste y algunos ejemplos de tu catálogo se envían a OpenAI solo para armar las filas. OpenAI no recibe tu planilla completa ni tus saldos.</p>
+
+<h2>Nada se comparte</h2>
+<p>Los datos no se venden, no se comparten con terceros y no se usan para publicidad.</p>
+
+<p><a href="./">← Volver a la app</a></p>
+</main>
+</body>
+</html>

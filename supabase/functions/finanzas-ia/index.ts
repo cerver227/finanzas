@@ -1,0 +1,126 @@
+// =====================================================================
+//  Mis Finanzas — función "finanzas-ia" (Supabase Edge Function, proyecto "gastos")
+//  Recibe el TEXTO que dictaste o escribiste (nunca audio) y ejemplos de cómo anotás
+//  (los elige la app de tu catálogo), y devuelve las filas propuestas en JSON.
+//  La clave de OpenAI vive acá como secreto (OPENAI_API_KEY); nunca llega a la app.
+//  Modelo: gpt-6-luna (el más barato); se cambia con el secreto OPENAI_MODEL.
+//  Tope de usos: función SQL fin_usar_ia (solo responde al dueño), 40/día y 200/mes
+//  (secretos IA_MAX_DIA / IA_MAX_MES).
+// =====================================================================
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+const json = (o: unknown, status = 200) =>
+  new Response(JSON.stringify(o), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+
+const S = { type: 'string' };
+const FILA = {
+  type: 'object',
+  properties: {
+    tipo: { type: 'string', enum: ['Gasto', 'Ingreso', 'Transferencia'] },
+    fecha: S,
+    categoria: S, razon: S, donde: S, donde2: S, localidad: S,
+    monto: { type: 'number' },
+    moneda: { type: 'string', enum: ['ARS', 'USD'] },
+    cuenta: S,
+    cuenta_destino: S,
+    nota: S,
+    dudas: S,
+  },
+  required: ['tipo', 'fecha', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'dudas'],
+  additionalProperties: false,
+};
+const SCHEMA = {
+  type: 'object',
+  properties: { filas: { type: 'array', items: FILA } },
+  required: ['filas'], additionalProperties: false,
+};
+
+const SISTEMA = `Sos el asistente de la planilla de finanzas personales de una persona de Argentina. Te cuenta (casi siempre dictado por voz, en castellano rioplatense) en qué gastó, qué cobró o qué plata movió entre cuentas, y vos armás las FILAS para su planilla, escritas EXACTAMENTE como las escribe él.
+
+El texto viene de un DICTADO del celular: puede tener palabras mal transcriptas, cortadas o que suenan parecido. Interpretá por cómo suena y por el contexto.
+
+Cada fila tiene: tipo, fecha, categoria, razon, donde, donde2, localidad, monto, moneda, cuenta, cuenta_destino, nota, dudas.
+
+Reglas:
+- Una fila por cada gasto, ingreso o transferencia que mencione. Si en una frase cuenta varias cosas, devolvé varias filas.
+- tipo: "Gasto" (pagó algo), "Ingreso" (le entró plata: sueldo, le pagaron, le devolvieron un préstamo) o "Transferencia" (movió SU plata de una cuenta suya a otra suya; ej. "pasé 100 mil de Santander a Mercado Pago").
+- monto: número positivo, sin signo, en la moneda que dijo. "24 lucas" o "24 mil" = 24000; "una luca" = 1000; "dos palos" = 2000000. moneda: "ARS" salvo que diga dólares ("USD").
+- fecha: AAAA-MM-DD. Usá la fecha de hoy que te paso para resolver "ayer", "el sábado", etc. Si no dice, la de hoy.
+- categoria, razon, donde, donde2, localidad: COPIÁ la forma de escribir de los EJEMPLOS y de las listas que te paso (mismas mayúsculas, mismas palabras, mismas abreviaturas). Si un ejemplo encaja con lo que contó, usá esa misma combinación completa. Solo inventá un valor nuevo si nada de lo conocido encaja, y en ese caso avisalo en "dudas".
+- cuenta: tiene que ser una de las CUENTAS conocidas, escrita igual. Interpretá: "mercado pago"/"MP" = la de Mercado Pago; "la visa"/"tarjeta de crédito"/"la tarjeta" = la de crédito; "la tarjeta de mercado pago"/"mercado crédito" = la de Mercado Crédito; "efectivo"/"cash"/"billetes" = Efectivo. Si no dice con qué pagó, usá la cuenta más usada para esa combinación en los ejemplos y mencionalo en "dudas".
+- cuenta_destino: solo en Transferencia (la cuenta que recibe; "cuenta" es la que manda). En Gasto e Ingreso, "".
+- En Transferencia: categoria y razon "Transferencia", donde y donde2 "".
+- localidad: la de los ejemplos (casi siempre la ciudad donde vive) salvo que diga que estaba en otro lado.
+- nota: algo corto que quiera recordar y no entra en otros campos. "" si no hay.
+- dudas: en pocas palabras, lo que supusiste o no quedó claro (ej. "no dijo con qué pagó: puse MP"). "" si está todo claro.
+- Campos de texto que no correspondan: "" (string vacío).`;
+
+async function usuarioValido(req: Request): Promise<boolean> {
+  const url = Deno.env.get('SUPABASE_URL')!;
+  const anon = req.headers.get('apikey') || Deno.env.get('SUPABASE_ANON_KEY') || '';
+  const r = await fetch(`${url}/auth/v1/user`, { headers: { apikey: anon, Authorization: req.headers.get('Authorization') || '' } });
+  if (!r.ok) return false;
+  const u = await r.json();
+  return !!u?.id;
+}
+
+// Cuenta el uso en la base (y ahí se revisa que seas el dueño). Si no puede contar, no se llama a la IA.
+async function quedanUsos(req: Request): Promise<string> {
+  const url = Deno.env.get('SUPABASE_URL')!;
+  const anon = req.headers.get('apikey') || Deno.env.get('SUPABASE_ANON_KEY') || '';
+  const r = await fetch(`${url}/rest/v1/rpc/fin_usar_ia`, {
+    method: 'POST',
+    headers: { apikey: anon, Authorization: req.headers.get('Authorization') || '', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ max_dia: +(Deno.env.get('IA_MAX_DIA') || 40), max_mes: +(Deno.env.get('IA_MAX_MES') || 200) }),
+  });
+  if (!r.ok) return 'error';
+  return String(await r.json());
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (req.method !== 'POST') return json({ error: 'Usá POST' }, 405);
+  try {
+    if (!(await usuarioValido(req))) return json({ error: 'No autorizado' }, 401);
+    const key = Deno.env.get('OPENAI_API_KEY');
+    if (!key) return json({ error: 'Falta cargar la clave de OpenAI (secreto OPENAI_API_KEY) en Supabase.' }, 500);
+
+    const body = await req.json().catch(() => ({}));
+    const texto = String(body.texto || '').trim().slice(0, 4000);
+    const hoy = /^\d{4}-\d{2}-\d{2}$/.test(String(body.hoy)) ? String(body.hoy) : new Date().toISOString().slice(0, 10);
+    const contexto = String(body.contexto || '').slice(0, 14000);
+    if (!texto) return json({ error: 'Escribí o dictá qué gastaste.' }, 400);
+
+    const uso = await quedanUsos(req);
+    if (uso === 'no_autorizado' || uso === 'sin_usuario') return json({ error: 'No autorizado' }, 403);
+    if (uso === 'dia') return json({ error: 'Llegaste al máximo de cargas con IA por hoy. Podés cargarlo a mano.' }, 429);
+    if (uso === 'mes') return json({ error: 'Llegaste al máximo de cargas con IA de este mes. Podés cargarlo a mano.' }, 429);
+    if (uso !== 'ok') return json({ error: 'No se pudo verificar el límite de uso. Probá de nuevo en un rato.' }, 503);
+
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: Deno.env.get('OPENAI_MODEL') || 'gpt-6-luna',
+        messages: [
+          { role: 'system', content: SISTEMA },
+          { role: 'user', content: `Fecha de hoy: ${hoy}\n\n${contexto}\n\nLo que contó:\n${texto}` },
+        ],
+        response_format: { type: 'json_schema', json_schema: { name: 'filas', strict: true, schema: SCHEMA } },
+      }),
+    });
+    const j = await r.json();
+    if (!r.ok) return json({ error: 'La IA no respondió: ' + (j?.error?.message || r.status) }, 502);
+    const msg = j.choices?.[0]?.message;
+    if (msg?.refusal) return json({ error: 'La IA no quiso completar esto: ' + msg.refusal }, 422);
+    let datos;
+    try { datos = JSON.parse(msg?.content || ''); } catch { return json({ error: 'La IA devolvió algo que no se pudo leer. Probá de nuevo.' }, 502); }
+    return json({ filas: Array.isArray(datos?.filas) ? datos.filas.slice(0, 20) : [] });
+  } catch (e) {
+    return json({ error: 'Error en el servidor: ' + ((e as Error).message || e) }, 500);
+  }
+});

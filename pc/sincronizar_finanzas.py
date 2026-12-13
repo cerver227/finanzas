@@ -1,0 +1,217 @@
+"""Mis Finanzas — sincronizar la app del celular con Finanzas.xlsm (corre en la compu).
+
+1. Baja de Supabase los movimientos pendientes que cargaste en el celular.
+2. Los inserta en la hoja Gastos con Cruce/insertar/insertar_filas.py (el mismo que usan las
+   actualizaciones), después de guardar una copia en Respaldos/. Si el Excel está abierto, no toca nada.
+3. Los marca como "pasados" en la nube (allá se borran a los 7 días).
+4. Sube el catálogo de cómo anotás (combinaciones de tipo/categoría/razón/dónde/cuenta, SIN montos)
+   para que la IA del celular escriba igual que vos.
+
+Uso:  python sincronizar_finanzas.py [--probar] [--solo-catalogo]
+  --probar        muestra lo que haría, sin escribir el Excel ni tocar la nube
+  --solo-catalogo solo sube el catálogo
+
+Configuración (fuera del repo): config_pc.json al lado de este archivo, con
+  {"carpeta": "C:/.../Inversion", "supabase_url": "...", "anon_key": "...", "token_archivo": "C:/Users/<vos>/.mis_finanzas/token.txt"}
+"""
+import sys, os, json, csv, shutil, subprocess, datetime as dt, urllib.request, urllib.error, collections, tempfile
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+PROBAR = '--probar' in sys.argv
+SOLO_CAT = '--solo-catalogo' in sys.argv
+try:
+    sys.stdout.reconfigure(encoding='utf-8')
+except Exception:
+    pass
+
+CFG = json.load(open(os.path.join(AQUI, 'config_pc.json'), encoding='utf-8'))
+CARPETA = CFG['carpeta']
+XLSM = os.path.join(CARPETA, 'Finanzas.xlsm')
+INSERTAR = os.path.join(CARPETA, 'Cruce', 'insertar', 'insertar_filas.py')
+TOKEN = open(os.path.expanduser(CFG['token_archivo']), encoding='utf-8').read().strip()
+ORIGEN = 'App Mis Finanzas'
+TIPOS = ('Gasto', 'Ingreso', 'Transferencia')
+
+
+def rpc(nombre, **params):
+    req = urllib.request.Request(
+        CFG['supabase_url'].rstrip('/') + '/rest/v1/rpc/' + nombre,
+        data=json.dumps(params).encode('utf-8'), method='POST',
+        headers={'apikey': CFG['anon_key'], 'Authorization': 'Bearer ' + CFG['anon_key'], 'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read().decode('utf-8') or 'null')
+    except urllib.error.HTTPError as e:
+        raise SystemExit('Supabase respondió %s en %s: %s' % (e.code, nombre, e.read().decode('utf-8', 'replace')[:300]))
+
+
+def excel_abierto(path):
+    # Excel bloquea el archivo para escritura mientras está abierto (el ~$ a veces queda viejo, no sirve)
+    try:
+        with open(path, 'r+b'):
+            return False
+    except PermissionError:
+        return True
+
+
+def leer_libro(path):
+    import openpyxl, warnings
+    warnings.simplefilter('ignore')
+    return openpyxl.load_workbook(path, read_only=True, data_only=True)
+
+
+def filas_gastos(wb):
+    ws = wb['Gastos']
+    out = []
+    for r in ws.iter_rows(min_row=3, max_col=12, values_only=True):
+        if r[0] is None:
+            continue
+        out.append(r)
+    return out
+
+
+def cotizacion_blue(wb, fecha):
+    """Igual que la columna TC Blue: en la hoja Dolares, la fila siguiente a la primera de esa fecha, columna C.
+    Si ese día no hay, la última fecha anterior."""
+    ws = wb['Dolares']
+    filas = list(ws.iter_rows(min_row=2, max_col=4, values_only=True))
+    mejor = None
+    for i, r in enumerate(filas):
+        d = r[3]
+        if isinstance(d, dt.datetime):
+            d = d.date()
+        if not isinstance(d, dt.date) or d > fecha or i + 1 >= len(filas):
+            continue
+        sig = filas[i + 1]
+        if isinstance(sig[2], (int, float)) and (mejor is None or d > mejor[0]):
+            mejor = (d, sig[2])
+    if not mejor:
+        raise SystemExit('No encontré cotización del dólar para %s en la hoja Dolares.' % fecha)
+    return mejor[1]
+
+
+def num(v):
+    s = ('%.2f' % v).rstrip('0').rstrip('.')
+    return s
+
+
+def armar_csv(movs, wb):
+    filas = []
+    for m in movs:
+        monto = float(m['monto'])
+        fecha = dt.date.fromisoformat(m['fecha'])
+        if m['moneda'] == 'USD':
+            tc = cotizacion_blue(wb, fecha)
+            ars = lambda signo: '=%s%s*%s' % ('-' if signo < 0 else '', num(monto), num(tc))
+        else:
+            ars = lambda signo: num(signo * monto)
+        origen = ORIGEN + (' · ' + m['nota'] if m.get('nota') else '')
+        base = dict(fecha=m['fecha'], tipo=m['tipo'], localidad=m.get('localidad') or '', origen=origen)
+        if m['tipo'] == 'Transferencia':
+            if not m.get('cuenta_destino'):
+                raise SystemExit('La transferencia del %s por %s no tiene cuenta de destino. Corregila en la app.' % (m['fecha'], num(monto)))
+            for cuenta, signo in ((m['cuenta'], 1), (m['cuenta_destino'], -1)):
+                filas.append(dict(base, categoria='Transferencia', razon='Transferencia', donde='', donde2='', ars=ars(signo), cuenta=cuenta))
+        else:
+            signo = -1 if m['tipo'] == 'Ingreso' else 1
+            filas.append(dict(base, categoria=m['categoria'], razon=m['razon'], donde=m['donde'], donde2=m['donde2'], ars=ars(signo), cuenta=m['cuenta']))
+    return filas
+
+
+def pasar_al_excel():
+    movs = rpc('fin_pc_bajar', token=TOKEN) or []
+    if not movs:
+        print('No hay movimientos nuevos del celular.')
+        return 0
+    print('Del celular: %d movimiento(s).' % len(movs))
+    if excel_abierto(XLSM):
+        print('⚠️  Finanzas.xlsm está abierto en Excel: cerralo y volvé a correr esto. No se tocó nada (los movimientos siguen esperando en la nube).')
+        return None
+    mtime = os.path.getmtime(XLSM)
+    wb = leer_libro(XLSM)
+    antes = len(filas_gastos(wb))
+    filas = armar_csv(movs, wb)
+    wb.close()
+    for f in filas:
+        print('  %s  %-13s %-14s %-14s %-14s %-12s %12s  %s' % (f['fecha'], f['tipo'], f['categoria'][:14], f['razon'][:14], (f['donde'] or '')[:14], f['cuenta'][:12], f['ars'], f['origen'][len(ORIGEN):]))
+    if PROBAR:
+        print('(modo prueba: no se escribió nada)')
+        return 0
+
+    tmp = tempfile.mkdtemp(prefix='finanzas_')
+    csv_path = os.path.join(tmp, 'filas.csv')
+    salida = os.path.join(tmp, 'Finanzas_nuevo.xlsm')
+    cols = ['fecha', 'tipo', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'ars', 'cuenta', 'origen']
+    with open(csv_path, 'w', encoding='utf8', newline='') as fh:
+        w = csv.DictWriter(fh, cols, delimiter=';')
+        w.writeheader()
+        w.writerows(filas)
+    r = subprocess.run([sys.executable, INSERTAR, XLSM, csv_path, salida], capture_output=True, text=True, encoding='utf-8', errors='replace')
+    if r.returncode != 0 or not os.path.exists(salida):
+        raise SystemExit('Falló insertar_filas.py, no se tocó el Excel:\n' + (r.stderr or r.stdout)[-1500:])
+
+    # Control: las filas viejas siguen y aparecen exactamente las nuevas
+    wb2 = leer_libro(salida)
+    despues = filas_gastos(wb2)
+    wb2.close()
+    if len(despues) != antes + len(filas):
+        raise SystemExit('Control fallido (%d filas antes, %d después, esperaba +%d). No se tocó el Excel. Archivo de prueba: %s' % (antes, len(despues), len(filas), salida))
+
+    if excel_abierto(XLSM) or os.path.getmtime(XLSM) != mtime:
+        raise SystemExit('Finanzas.xlsm cambió o se abrió mientras tanto. No se tocó; volvé a correr esto.')
+    respaldo = os.path.join(CARPETA, 'Respaldos', 'Finanzas_antes_app_%s.xlsm' % dt.datetime.now().strftime('%Y-%m-%d_%H%M'))
+    shutil.copy2(XLSM, respaldo)
+    shutil.copyfile(salida, XLSM)
+    shutil.rmtree(tmp, ignore_errors=True)
+    n = rpc('fin_pc_marcar', token=TOKEN, ids=[m['id'] for m in movs])
+    print('✅ %d fila(s) agregadas a Finanzas.xlsm (%d movimiento(s) marcados como pasados). Copia previa: %s' % (len(filas), n, os.path.basename(respaldo)))
+    return len(filas)
+
+
+def subir_catalogo():
+    wb = leer_libro(XLSM)
+    filas = filas_gastos(wb)
+    wb.close()
+    hoy = dt.date.today()
+    desde = hoy - dt.timedelta(days=730)
+    combos = collections.OrderedDict()
+    cuentas = collections.Counter()
+    localidades = collections.Counter()
+    txt = lambda v: '' if v is None else str(v).strip()
+    for r in filas:
+        f = r[0].date() if isinstance(r[0], dt.datetime) else None
+        tipo = txt(r[2])
+        if not f or f < desde or tipo not in TIPOS:
+            continue
+        cuenta = txt(r[11])
+        if f >= hoy - dt.timedelta(days=365) and cuenta:
+            cuentas[cuenta] += 1
+        if txt(r[7]):
+            localidades[txt(r[7])] += 1
+        k = (tipo, txt(r[3]), txt(r[4]), txt(r[5]), txt(r[6]), txt(r[7]), cuenta)
+        c = combos.get(k) or {'n': 0, 'u': ''}
+        c['n'] += 1
+        c['u'] = max(c['u'], f.isoformat())
+        combos[k] = c
+    # Lo más usado y lo más reciente primero; tope para que no pese
+    lista = sorted(combos.items(), key=lambda kv: (-(kv[1]['n'] + (3 if kv[1]['u'] >= (hoy - dt.timedelta(days=90)).isoformat() else 0)), kv[1]['u']), reverse=False)
+    lista = lista[:900]
+    datos = {
+        'version': 1,
+        'tipos': list(TIPOS),
+        'cuentas': [c for c, _ in cuentas.most_common()],
+        'localidades': [l for l, _ in localidades.most_common(20)],
+        'combos': [dict(t=k[0], c=k[1], r=k[2], d=k[3], d2=k[4], l=k[5], cta=k[6], n=v['n'], u=v['u']) for k, v in lista],
+    }
+    if PROBAR:
+        print('Catálogo (prueba): %d combinaciones, %d cuentas. No se subió.' % (len(datos['combos']), len(datos['cuentas'])))
+        return
+    rpc('fin_pc_catalogo', token=TOKEN, datos=datos)
+    print('Catálogo actualizado en la nube: %d combinaciones, %d cuentas (sin montos).' % (len(datos['combos']), len(datos['cuentas'])))
+
+
+if __name__ == '__main__':
+    if not SOLO_CAT:
+        if pasar_al_excel() is None:
+            sys.exit(2)
+    subir_catalogo()

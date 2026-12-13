@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1e40af">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Finanzas">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>Mis Finanzas</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+
+<!-- ============ LOGIN ============ -->
+<div id="login" class="hidden">
+  <div class="box">
+    <img class="logo" src="icon.svg" alt="">
+    <h1>Mis Finanzas</h1>
+    <div class="muted">Contá qué gastaste y queda anotado como en tu planilla.</div>
+    <button class="google" id="btn-google">
+      <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+      Entrar con Google
+    </button>
+    <div class="err hidden" id="login-err"></div>
+    <p class="small muted" style="margin-top:22px">App privada: solo funciona con la cuenta de su dueño. <a href="privacidad.html">Privacidad</a></p>
+  </div>
+</div>
+
+<main>
+<!-- ============ CARGAR ============ -->
+<section id="v-cargar">
+  <div class="card">
+    <div class="ia-caja" id="ia-caja">
+      <textarea id="ia-texto" rows="2" placeholder="Contá qué gastaste (ej: ayer cené con los chicos 45 lucas con MP y cargué nafta 30 mil con la visa)"></textarea>
+      <div class="ia-botones">
+        <button class="ia-btn" id="ia-mic" aria-label="Dictar"></button>
+        <button class="ia-btn ia-enviar" id="ia-enviar" aria-label="Armar las filas"></button>
+      </div>
+    </div>
+    <div class="small muted" id="ia-estado">Tocá el micrófono y contalo, o escribilo. Después revisás antes de guardar.</div>
+  </div>
+
+  <div id="revision-wrap" class="hidden">
+    <h2>Revisá antes de guardar</h2>
+    <div id="revision"></div>
+    <div class="btns">
+      <button class="btn" id="rev-descartar">Descartar</button>
+      <button class="btn primary" id="rev-guardar">Guardar</button>
+    </div>
+  </div>
+
+  <div id="atajos-wrap">
+    <h2>Lo de siempre</h2>
+    <div class="chips" id="atajos"></div>
+  </div>
+  <button class="set-row" id="manual"><span>✍️ Cargar a mano</span><span>›</span></button>
+  <div class="small muted" id="cat-info"></div>
+</section>
+
+<!-- ============ PENDIENTES ============ -->
+<section id="v-lista" class="hidden">
+  <h1>Cargados</h1>
+  <p class="small muted" style="margin-top:-8px">Pendientes: esperan que la compu los pase a Finanzas.xlsm. Los que ya pasaron se ven 7 días.</p>
+  <div class="pending hidden" id="cola-aviso"></div>
+  <div id="lista"></div>
+</section>
+</main>
+
+<nav>
+  <button data-v="cargar" class="on"><span class="i">＋</span>Cargar</button>
+  <button data-v="lista"><span class="i">☰</span>Cargados <b class="badge hidden" id="badge"></b></button>
+  <button id="salir-btn"><span class="i">⎋</span>Salir</button>
+</nav>
+
+<div id="toast"><span id="toast-msg"></span><button id="toast-btn"></button></div>
+
+<!-- Editor de una fila -->
+<div class="modal hidden" id="modal">
+  <div class="sheet">
+    <div class="sheet-head"><b id="e-title">Movimiento</b><button class="x" id="e-cerrar" aria-label="Cerrar">×</button></div>
+    <div class="tipo" id="e-tipo">
+      <button data-t="Gasto">Gasto</button>
+      <button data-t="Ingreso">Ingreso</button>
+      <button data-t="Transferencia">Transferencia</button>
+    </div>
+    <div class="row2">
+      <div><label class="lbl">Monto</label><input id="e-monto" inputmode="decimal" placeholder="0"></div>
+      <div><label class="lbl">Moneda</label><div class="chips nomt" id="e-moneda"></div></div>
+    </div>
+    <label class="lbl" id="e-cuenta-lbl">Cuenta</label><div class="chips nomt" id="e-cuentas"></div>
+    <div id="e-destino-wrap"><label class="lbl">A qué cuenta</label><div class="chips nomt" id="e-destinos"></div></div>
+    <div id="e-clasif">
+      <div class="row2">
+        <div><label class="lbl">Categoría</label><input id="e-categoria" list="dl-categoria" autocomplete="off"></div>
+        <div><label class="lbl">Razón</label><input id="e-razon" list="dl-razon" autocomplete="off"></div>
+      </div>
+      <div class="row2">
+        <div><label class="lbl">Dónde</label><input id="e-donde" list="dl-donde" autocomplete="off"></div>
+        <div><label class="lbl">Dónde 2</label><input id="e-donde2" list="dl-donde2" autocomplete="off"></div>
+      </div>
+    </div>
+    <div class="row2">
+      <div><label class="lbl">Fecha</label><input type="date" id="e-fecha"></div>
+      <div><label class="lbl">Localidad</label><input id="e-localidad" list="dl-localidad" autocomplete="off"></div>
+    </div>
+    <label class="lbl">Nota (va a la columna Origen)</label><input id="e-nota">
+    <div class="small aviso hidden" id="e-dudas"></div>
+    <div class="btns">
+      <button class="btn danger" id="e-borrar">Borrar</button>
+      <button class="btn primary" id="e-ok">Listo</button>
+    </div>
+  </div>
+</div>
+<datalist id="dl-categoria"></datalist><datalist id="dl-razon"></datalist><datalist id="dl-donde"></datalist>
+<datalist id="dl-donde2"></datalist><datalist id="dl-localidad"></datalist>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

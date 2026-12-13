@@ -1,0 +1,472 @@
+/* =====================================================================
+   Mis Finanzas — app del celular
+   Cargás movimientos (dictando, escribiendo o con atajos), quedan en Supabase como
+   "pendientes" y la compu los pasa a Finanzas.xlsm (pc/sincronizar_finanzas.py).
+   Todo pasa por las funciones fin_* de la base, que solo responden al dueño.
+   ===================================================================== */
+const CFG = window.FINANZAS_CONFIG || {};
+const sb = window.supabase && CFG.supabaseUrl ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey) : null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+const hoyISO = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const nf = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 });
+const money = (n, mon = 'ARS') => (mon === 'USD' ? 'US$ ' : '$ ') + nf.format(Math.round(n * 100) / 100);
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+
+// Acepta "1500", "1.500", "1.500,50", "1500,5", "2k", "24 lucas"
+function parseMonto(str) {
+  let s = String(str ?? '').trim().toLowerCase().replace(/\s|\$|us/g, '');
+  if (!s) return NaN;
+  let mult = 1;
+  if (/(k|lucas?)$/.test(s)) { mult = 1000; s = s.replace(/(k|lucas?)$/, ''); }
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  const n = parseFloat(s) * mult;
+  return isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : NaN;
+}
+
+let toastTimer;
+function toast(msg, btn, fn) {
+  $('toast-msg').textContent = msg;
+  const b = $('toast-btn'); b.textContent = btn || ''; b.classList.toggle('hidden', !btn);
+  b.onclick = () => { fn && fn(); $('toast').classList.remove('show'); };
+  $('toast').classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 5000);
+}
+
+/* ================= Datos ================= */
+// API: se puede reemplazar para probar sin nube
+const API = {
+  async rpc(fn, args) {
+    const { data, error } = await sb.rpc(fn, args || {});
+    if (error) throw error;
+    return data;
+  },
+  esDuenio: () => API.rpc('fin_es_duenio'),
+  listar: () => API.rpc('fin_listar'),
+  guardar: filas => API.rpc('fin_guardar', { filas }),
+  borrar: ids => API.rpc('fin_borrar', { ids }),
+  catalogo: () => API.rpc('fin_catalogo'),
+  async ia(texto, contexto) {
+    const { data, error } = await sb.functions.invoke('finanzas-ia', { body: { texto, contexto, hoy: hoyISO() } });
+    let res = data;
+    if (error) { try { res = await error.context.json(); } catch (e) { res = { error: navigator.onLine ? error.message : 'Sin conexión' }; } }
+    if (!res || res.error) throw new Error(res?.error || 'Sin respuesta');
+    return res.filas || [];
+  },
+};
+
+let USER = null;
+const L = { cat: null, movs: [], cola: [] };   // catálogo, movimientos de la nube, cola local sin subir
+const KEY = () => 'fin.v1.' + (USER?.id || 'local');
+function guardarLocal() {
+  try { localStorage.setItem(KEY(), JSON.stringify({ cat: L.cat, movs: L.movs, cola: L.cola })); } catch (e) {}
+}
+function cargarLocal() {
+  try { Object.assign(L, JSON.parse(localStorage.getItem(KEY())) || {}); } catch (e) {}
+  L.cola ||= []; L.movs ||= [];
+}
+
+const CAMPOS = ['id', 'fecha', 'tipo', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'dictado'];
+const limpio = m => Object.fromEntries(CAMPOS.map(k => [k, m[k] ?? (k === 'monto' ? 0 : '')]));
+
+// Sube la cola. Lo que no se pudo subir queda guardado en el celular.
+let subiendo = false;
+async function subirCola() {
+  if (subiendo || !L.cola.length || !navigator.onLine) { pintarCola(); return; }
+  subiendo = true;
+  try {
+    const lote = L.cola.slice(0, 50);
+    await API.guardar(lote.map(limpio));
+    const ids = new Set(lote.map(m => m.id));
+    L.cola = L.cola.filter(m => !ids.has(m.id));
+    guardarLocal();
+    await refrescar();
+    if (L.cola.length) { subiendo = false; return subirCola(); }
+  } catch (e) {
+    console.warn(e);
+    if (/NO_AUTORIZADO/.test(e.message || '')) toast('Esta cuenta no puede usar la app.');
+  } finally { subiendo = false; pintarCola(); }
+}
+async function refrescar() {
+  try {
+    const [movs, cat] = await Promise.all([API.listar(), API.catalogo()]);
+    L.movs = movs || [];
+    if (cat && cat.combos) L.cat = cat;
+    guardarLocal();
+  } catch (e) { console.warn(e); }
+  pintarTodo();
+}
+window.addEventListener('online', subirCola);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && USER) { subirCola(); refrescar(); } });
+
+/* ================= Catálogo ================= */
+const combos = () => L.cat?.combos || [];
+const cuentas = () => L.cat?.cuentas?.length ? L.cat.cuentas : ['Efectivo', 'MP', 'Santander', 'Crédito', 'Mercado Crédito'];
+const localidadDef = () => L.cat?.localidades?.[0] || '';
+function unicos(lista) { const s = new Set(), out = []; for (const v of lista) if (v && !s.has(v)) { s.add(v); out.push(v); } return out; }
+function valoresDe(campo, filtro = {}) {
+  const ok = c => Object.entries(filtro).every(([k, v]) => !v || norm(c[k]) === norm(v));
+  return unicos(combos().filter(ok).sort((a, b) => b.n - a.n).map(c => c[campo]));
+}
+// La combinación más usada que coincide con lo que ya está puesto (para completar lo que falta)
+function mejorCombo(m) {
+  const pares = [['t', m.tipo], ['c', m.categoria], ['r', m.razon], ['d', m.donde], ['d2', m.donde2]].filter(([, v]) => v);
+  return combos().filter(c => pares.every(([k, v]) => norm(c[k]) === norm(v))).sort((a, b) => b.n - a.n)[0] || null;
+}
+
+// Ejemplos para la IA: lo más parecido a lo que contaste + lo más usado
+function contextoIA(texto) {
+  const pal = unicos(norm(texto).split(/[^a-z0-9ñ]+/).filter(w => w.length >= 3));
+  const puntos = c => {
+    const campos = norm([c.c, c.r, c.d, c.d2, c.cta].join(' '));
+    let p = 0;
+    for (const w of pal) if (campos.includes(w) || campos.split(/\s+/).some(x => x.length >= 4 && w.startsWith(x.slice(0, 4)))) p += 3;
+    return p + Math.log(1 + c.n) / 3;
+  };
+  const cs = combos();
+  const parecidos = cs.map(c => [puntos(c), c]).filter(x => x[0] >= 3).sort((a, b) => b[0] - a[0]).slice(0, 30).map(x => x[1]);
+  const usados = [...cs].sort((a, b) => b.n - a.n).slice(0, 25);
+  const ej = unicos([...parecidos, ...usados]);
+  const porCat = {};
+  for (const c of cs) { if (c.t === 'Transferencia') continue; (porCat[c.c] ||= new Set()).add(c.r); }
+  const cats = Object.entries(porCat).slice(0, 60).map(([c, rs]) => `${c}: ${[...rs].slice(0, 10).join(', ')}`).join('\n');
+  return `CUENTAS conocidas: ${cuentas().join(', ')}\nLOCALIDADES: ${(L.cat?.localidades || []).join(', ')}\n\nCATEGORÍAS y sus razones:\n${cats}\n\nEJEMPLOS de cómo anota (tipo | categoria | razon | donde | donde2 | localidad | cuenta | veces):\n` +
+    ej.map(c => [c.t, c.c, c.r, c.d, c.d2, c.l, c.cta, c.n].join(' | ')).join('\n');
+}
+
+/* ================= Cargar con IA ================= */
+const IA = { grabando: false, cerrando: false, enviando: false, voz: null, base: '', previo: '', sesion: '', inicio: 0, timer: null };
+const ICO_MIC = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+const ICO_STOP = '<svg viewBox="0 0 24 24" width="18" height="18"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor"/></svg>';
+const ICO_ENVIAR = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const ES_ANDROID = /Android/i.test(navigator.userAgent);
+const unir = (...p) => p.map(x => (x || '').trim()).filter(Boolean).join(' ');
+const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+function iaEstado(html) { $('ia-estado').innerHTML = html || ''; }
+function iaPintar() {
+  const dict = IA.grabando || IA.cerrando;
+  $('ia-caja').classList.toggle('grabando', dict);
+  $('ia-mic').innerHTML = dict ? ICO_STOP : ICO_MIC;
+  $('ia-mic').disabled = IA.enviando || IA.cerrando;
+  $('ia-enviar').innerHTML = ICO_ENVIAR;
+  $('ia-enviar').disabled = dict || IA.enviando;
+  $('ia-texto').readOnly = dict || IA.enviando;
+}
+function iaAlto() { const t = $('ia-texto'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 260) + 'px'; }
+function iaMostrar() {
+  const t = $('ia-texto'), dicho = unir(IA.previo, IA.sesion);
+  t.value = IA.base && dicho ? IA.base + '\n' + dicho : (IA.base || dicho); iaAlto();
+}
+$('ia-texto').addEventListener('input', iaAlto);
+$('ia-mic').onclick = () => {
+  if (IA.cerrando) return;
+  if (IA.grabando) return iaTerminar();
+  if (!SR) { toast('Este navegador no tiene dictado: usá el micrófono del teclado o escribilo.'); $('ia-texto').focus(); return; }
+  IA.base = $('ia-texto').value.trim(); IA.previo = ''; IA.sesion = '';
+  IA.grabando = true; IA.inicio = Date.now(); iaPintar();
+  const tick = () => iaEstado(`<span class="ia-punto"></span> Escuchando… ${mmss(Math.round((Date.now() - IA.inicio) / 1000))} · tocá ■ cuando termines`);
+  tick(); IA.timer = setInterval(tick, 500);
+  iaEscuchar();
+};
+// El navegador corta solo tras un silencio: mientras sigas dictando se vuelve a arrancar
+function iaEscuchar() {
+  let v;
+  try { v = new SR(); } catch (e) { return iaFin('⚠️ No se pudo usar el dictado. Escribilo.'); }
+  v.lang = 'es-AR'; v.continuous = !ES_ANDROID; v.interimResults = true;
+  v.onresult = e => { let t = ''; for (let i = 0; i < e.results.length; i++) t += ' ' + e.results[i][0].transcript; IA.sesion = t.trim(); iaMostrar(); };
+  v.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { IA.grabando = false; iaFin('⚠️ No diste permiso para el micrófono.'); }
+    else if (e.error === 'network') { IA.grabando = false; iaFin('⚠️ El dictado necesita internet.'); }
+  };
+  v.onend = () => {
+    if (IA.voz !== v) return;
+    IA.previo = unir(IA.previo, IA.sesion); IA.sesion = '';
+    if (IA.grabando) { try { v.start(); return; } catch (e) { return iaEscuchar(); } }
+    iaFin();
+  };
+  IA.voz = v;
+  try { v.start(); } catch (e) { iaFin('⚠️ No se pudo usar el dictado. Escribilo.'); }
+}
+function iaTerminar() {
+  IA.grabando = false; IA.cerrando = true; clearInterval(IA.timer); iaPintar();
+  iaEstado('<span class="ia-girando"></span> Terminando…');
+  const v = IA.voz; try { v?.stop(); } catch (e) {}
+  setTimeout(() => { if (IA.cerrando && IA.voz === v) iaFin(); }, 1500);
+}
+function iaFin(aviso) {
+  if (IA.voz) { IA.voz.onend = IA.voz.onresult = IA.voz.onerror = null; try { IA.voz.abort(); } catch (e) {} }
+  IA.voz = null; IA.grabando = false; IA.cerrando = false; clearInterval(IA.timer); iaPintar();
+  const algo = unir(IA.previo, IA.sesion);
+  iaEstado(aviso || (algo ? 'Revisá el texto si querés y tocá <b>↑</b>.' : 'No se escuchó nada. Probá de nuevo.'));
+  iaAlto();
+}
+$('ia-enviar').onclick = async () => {
+  if (IA.grabando || IA.cerrando || IA.enviando) return;
+  const texto = $('ia-texto').value.trim();
+  if (!texto) { toast('Escribí o dictá qué gastaste'); $('ia-texto').focus(); return; }
+  if (!navigator.onLine) { toast('Sin conexión: cargalo a mano y se sube cuando vuelva internet.'); return; }
+  IA.enviando = true; iaPintar(); iaEstado('<span class="ia-girando"></span> Armando las filas…');
+  try {
+    const filas = await API.ia(texto, contextoIA(texto));
+    if (!filas.length) { iaEstado('La IA no encontró movimientos en eso. Probá contarlo de otra forma o cargalo a mano.'); return; }
+    REV = filas.map(f => completar({ ...f, id: uid(), dictado: texto }));
+    pintarRevision();
+    iaEstado(`${REV.length === 1 ? 'Quedó 1 fila' : `Quedaron ${REV.length} filas`}: revisalas abajo (tocá una para cambiarla).`);
+  } catch (e) {
+    iaEstado('⚠️ ' + esc(e.message || e));
+  } finally { IA.enviando = false; iaPintar(); }
+};
+
+// Completa y ordena lo que vino de la IA o de un atajo
+function completar(f) {
+  const m = {
+    id: f.id || uid(), fecha: /^\d{4}-\d{2}-\d{2}$/.test(f.fecha || '') ? f.fecha : hoyISO(),
+    tipo: ['Gasto', 'Ingreso', 'Transferencia'].includes(f.tipo) ? f.tipo : 'Gasto',
+    categoria: f.categoria || '', razon: f.razon || '', donde: f.donde || '', donde2: f.donde2 || '',
+    localidad: f.localidad ?? '', monto: Number(f.monto) > 0 ? Math.round(Number(f.monto) * 100) / 100 : 0,
+    moneda: f.moneda === 'USD' ? 'USD' : 'ARS', cuenta: f.cuenta || '', cuenta_destino: f.cuenta_destino || '',
+    nota: f.nota || '', dictado: f.dictado || '', dudas: f.dudas || '',
+  };
+  if (m.tipo === 'Transferencia') { m.categoria = m.razon = 'Transferencia'; m.donde = m.donde2 = ''; }
+  else m.cuenta_destino = '';
+  return m;
+}
+function problemas(m) {
+  const p = [];
+  if (!(m.monto > 0)) p.push('falta el monto');
+  if (!m.cuenta) p.push('falta la cuenta');
+  if (m.tipo === 'Transferencia' && !m.cuenta_destino) p.push('falta a qué cuenta');
+  if (m.tipo === 'Transferencia' && m.cuenta === m.cuenta_destino) p.push('las dos cuentas son iguales');
+  if (m.tipo !== 'Transferencia' && !m.categoria) p.push('falta la categoría');
+  return p;
+}
+
+/* ================= Revisión ================= */
+let REV = [];
+function itemHTML(m, { quien = 'rev', idx = 0 } = {}) {
+  const ing = m.tipo === 'Ingreso', tr = m.tipo === 'Transferencia';
+  const t = tr ? `${m.cuenta} → ${m.cuenta_destino || '?'}` : [m.categoria, m.razon].filter(Boolean).join(' · ') || '(sin categoría)';
+  const s = tr ? 'Transferencia' : [m.donde, m.donde2, m.cuenta].filter(Boolean).join(' · ');
+  const probs = quien === 'rev' ? problemas(m) : [];
+  const duda = [...probs, ...(quien === 'rev' && m.dudas ? [m.dudas] : [])];
+  const tags = (m.estado === 'pasado' ? '<span class="tag">✓ en el Excel</span>' : '') +
+    (m.local ? '<span class="tag">⏳ sin subir</span>' : '');
+  return `<button class="item ${ing ? 'ing' : ''} ${m.estado === 'pasado' ? 'pasado' : ''} ${duda.length ? 'duda' : ''}" data-q="${quien}" data-i="${idx}" data-id="${esc(m.id)}">
+    <span class="mid"><div class="t">${esc(t)}${tags}</div><div class="s">${esc(s)}</div>
+    ${duda.length ? `<div class="d">⚠ ${esc(duda.join(' · '))}</div>` : ''}</span>
+    <span class="amt">${ing ? '+' : ''}${money(m.monto, m.moneda)}<small>${fechaCorta(m.fecha)}</small></span></button>`;
+}
+function fechaCorta(iso) {
+  if (iso === hoyISO()) return 'hoy';
+  const d = new Date(iso + 'T12:00');
+  return d.toLocaleDateString('es-AR', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+function pintarRevision() {
+  $('revision-wrap').classList.toggle('hidden', !REV.length);
+  $('revision').innerHTML = REV.map((m, i) => itemHTML(m, { quien: 'rev', idx: i })).join('');
+  const mal = REV.filter(m => problemas(m).length).length;
+  $('rev-guardar').textContent = REV.length > 1 ? `Guardar las ${REV.length}` : 'Guardar';
+  $('rev-guardar').disabled = !!mal;
+}
+$('rev-descartar').onclick = () => { REV = []; pintarRevision(); iaEstado(''); };
+$('rev-guardar').onclick = () => {
+  if (REV.some(m => problemas(m).length)) return toast('Hay filas con datos que faltan (en naranja)');
+  const n = REV.length;
+  encolar(REV);
+  REV = []; pintarRevision();
+  $('ia-texto').value = ''; iaAlto(); iaEstado('');
+  toast(n === 1 ? 'Guardado' : `Guardados ${n}`);
+};
+function encolar(lista) {
+  for (const m of lista) {
+    const c = { ...limpio(m), local: true };
+    const i = L.cola.findIndex(x => x.id === c.id);
+    if (i >= 0) L.cola[i] = c; else L.cola.push(c);
+  }
+  guardarLocal(); pintarTodo(); subirCola();
+}
+
+/* ================= Atajos ================= */
+function atajos() {
+  const desde = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
+  return combos().filter(c => c.t !== 'Transferencia' && c.u >= desde).sort((a, b) => b.n - a.n).slice(0, 14);
+}
+function pintarAtajos() {
+  const a = atajos();
+  $('atajos-wrap').classList.toggle('hidden', !a.length);
+  $('atajos').innerHTML = a.map((c, i) => `<button class="chip" data-i="${i}">${c.t === 'Ingreso' ? '+ ' : ''}${esc(c.r && c.r !== c.c ? `${c.c} · ${c.r}` : c.c)}${c.d && c.d !== c.c ? ` <small>${esc(c.d2 && c.d2 !== c.d ? c.d2 : c.d)}</small>` : ''} <small>· ${esc(c.cta)}</small></button>`).join('');
+  $('atajos').onclick = e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    const c = a[+b.dataset.i];
+    abrirEditor(completar({ tipo: c.t, categoria: c.c, razon: c.r, donde: c.d, donde2: c.d2, localidad: c.l, cuenta: c.cta }), { modo: 'nuevo', foco: 'monto' });
+  };
+  $('cat-info').textContent = L.cat?.actualizado
+    ? `Catálogo de la planilla: ${combos().length} combinaciones · actualizado ${new Date(L.cat.actualizado).toLocaleDateString('es-AR')}`
+    : 'Todavía no hay catálogo: corré el sincronizador en la compu para que la app aprenda cómo anotás.';
+}
+$('manual').onclick = () => abrirEditor(completar({ cuenta: cuentas()[0], localidad: localidadDef() }), { modo: 'nuevo', foco: 'monto' });
+
+/* ================= Editor ================= */
+let E = null, EOPC = null;
+function chips(el, items, sel, onPick) {
+  el.innerHTML = items.map(v => `<button class="chip small ${v === sel ? 'on' : ''}" data-v="${esc(v)}">${esc(v)}</button>`).join('');
+  el.onclick = e => { const b = e.target.closest('.chip'); if (b) onPick(b.dataset.v); };
+}
+function abrirEditor(m, opc) {
+  E = { ...m }; EOPC = opc;
+  $('e-monto').value = m.monto ? nf.format(m.monto) : '';
+  for (const k of ['categoria', 'razon', 'donde', 'donde2', 'localidad', 'nota', 'fecha']) $('e-' + k).value = m[k] || '';
+  $('e-title').textContent = opc.modo === 'nuevo' ? 'Nuevo movimiento' : opc.modo === 'rev' ? 'Revisar fila' : 'Editar movimiento';
+  $('e-borrar').textContent = opc.modo === 'rev' ? 'Quitar' : 'Borrar';
+  $('e-borrar').classList.toggle('hidden', opc.modo === 'nuevo');
+  $('e-dudas').textContent = m.dudas ? '⚠ ' + m.dudas : ''; $('e-dudas').classList.toggle('hidden', !m.dudas);
+  pintarEditor();
+  $('modal').classList.remove('hidden');
+  if (opc.foco === 'monto') setTimeout(() => $('e-monto').focus(), 50);
+}
+function leerEditor() {
+  for (const k of ['categoria', 'razon', 'donde', 'donde2', 'localidad', 'nota', 'fecha']) E[k] = $('e-' + k).value.trim();
+  E.monto = parseMonto($('e-monto').value) || 0;
+}
+function pintarEditor() {
+  const tr = E.tipo === 'Transferencia';
+  $('e-tipo').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.t === E.tipo));
+  chips($('e-moneda'), ['ARS', 'USD'], E.moneda, v => { E.moneda = v; pintarEditor(); });
+  const cs = cuentas().includes(E.cuenta) || !E.cuenta ? cuentas() : [...cuentas(), E.cuenta];
+  chips($('e-cuentas'), cs, E.cuenta, v => { E.cuenta = v; pintarEditor(); });
+  chips($('e-destinos'), cuentas().filter(c => c !== E.cuenta), E.cuenta_destino, v => { E.cuenta_destino = v; pintarEditor(); });
+  $('e-cuenta-lbl').textContent = tr ? 'De qué cuenta sale' : E.tipo === 'Ingreso' ? 'A qué cuenta entró' : 'Con qué pagaste';
+  $('e-destino-wrap').classList.toggle('hidden', !tr);
+  $('e-clasif').classList.toggle('hidden', tr);
+  listas();
+}
+// Sugerencias de cada campo según lo que ya está elegido
+function listas() {
+  const f = { t: E.tipo, c: $('e-categoria').value, r: $('e-razon').value, d: $('e-donde').value };
+  const op = vs => vs.slice(0, 80).map(v => `<option value="${esc(v)}">`).join('');
+  $('dl-categoria').innerHTML = op(valoresDe('c', { t: f.t }));
+  $('dl-razon').innerHTML = op(valoresDe('r', { t: f.t, c: f.c }));
+  $('dl-donde').innerHTML = op(valoresDe('d', { t: f.t, c: f.c, r: f.r }));
+  $('dl-donde2').innerHTML = op(valoresDe('d2', { t: f.t, c: f.c, r: f.r, d: f.d }));
+  $('dl-localidad').innerHTML = op(L.cat?.localidades || []);
+}
+['e-categoria', 'e-razon', 'e-donde'].forEach(id => $(id).addEventListener('input', listas));
+// Al elegir categoría/razón/dónde, completa lo que falta con tu combinación más usada
+['e-categoria', 'e-razon', 'e-donde', 'e-donde2'].forEach(id => $(id).addEventListener('change', () => {
+  leerEditor();
+  const c = mejorCombo(E); if (!c) return;
+  const poner = (campo, k) => { if (!$('e-' + campo).value.trim() && c[k]) $('e-' + campo).value = c[k]; };
+  poner('razon', 'r'); poner('donde', 'd'); poner('donde2', 'd2'); poner('localidad', 'l');
+  if (!E.cuentaElegida && c.cta) { E.cuenta = c.cta; }
+  leerEditor(); pintarEditor();
+}));
+$('e-cuentas').addEventListener('click', () => { E.cuentaElegida = true; });
+$('e-tipo').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  leerEditor(); const antes = E.tipo; E.tipo = b.dataset.t;
+  if (E.tipo === 'Transferencia') { E.categoria = E.razon = 'Transferencia'; E.donde = E.donde2 = ''; }
+  else if (antes === 'Transferencia') { E.categoria = E.razon = ''; E.cuenta_destino = ''; }
+  for (const k of ['categoria', 'razon', 'donde', 'donde2']) $('e-' + k).value = E[k];
+  pintarEditor();
+};
+const cerrarEditor = () => { $('modal').classList.add('hidden'); E = null; };
+$('e-cerrar').onclick = cerrarEditor;
+$('modal').onclick = e => { if (e.target.id === 'modal') cerrarEditor(); };
+$('e-ok').onclick = () => {
+  leerEditor();
+  const m = completar(E); m.dudas = '';
+  const p = problemas(m);
+  if (EOPC.modo !== 'rev' && p.length) return toast(cap(p[0]));
+  if (EOPC.modo === 'rev') { REV[EOPC.idx] = m; pintarRevision(); }
+  else { encolar([m]); toast(EOPC.modo === 'nuevo' ? `Guardado ${money(m.monto, m.moneda)}` : 'Cambios guardados'); }
+  cerrarEditor();
+};
+$('e-borrar').onclick = async () => {
+  if (EOPC.modo === 'rev') { REV.splice(EOPC.idx, 1); pintarRevision(); return cerrarEditor(); }
+  const id = E.id; cerrarEditor();
+  const enCola = L.cola.findIndex(x => x.id === id);
+  if (enCola >= 0) L.cola.splice(enCola, 1);
+  try { await API.borrar([id]); } catch (e) { toast('No se pudo borrar. ¿Hay conexión?'); }
+  L.movs = L.movs.filter(x => x.id !== id); guardarLocal(); pintarTodo(); toast('Borrado');
+};
+
+/* ================= Lista ================= */
+function todos() {
+  const ids = new Set(L.cola.map(m => m.id));
+  return [...L.cola, ...L.movs.filter(m => !ids.has(m.id))];
+}
+function pintarLista() {
+  const ms = todos().sort((a, b) => b.fecha.localeCompare(a.fecha));
+  if (!ms.length) { $('lista').innerHTML = '<div class="empty">No hay nada cargado esperando.</div>'; return; }
+  let html = '', dia = null;
+  for (const m of ms) {
+    if (m.fecha !== dia) { dia = m.fecha; html += `<div class="day"><span>${cap(fechaCorta(dia))}</span></div>`; }
+    html += itemHTML(m, { quien: 'lista' });
+  }
+  $('lista').innerHTML = html;
+}
+document.addEventListener('click', e => {
+  const it = e.target.closest('.item'); if (!it) return;
+  if (it.dataset.q === 'rev') return abrirEditor(REV[+it.dataset.i], { modo: 'rev', idx: +it.dataset.i });
+  const m = todos().find(x => x.id === it.dataset.id); if (!m) return;
+  if (m.estado === 'pasado') return toast('Ya está en Finanzas.xlsm: cambialo allá.');
+  abrirEditor(completar(m), { modo: 'editar' });
+});
+function pintarCola() {
+  const n = L.cola.length;
+  $('cola-aviso').classList.toggle('hidden', !n);
+  $('cola-aviso').textContent = navigator.onLine ? `⏳ ${n} sin subir todavía (se reintenta solo)` : `📴 Sin conexión · ${n} guardado${n === 1 ? '' : 's'} en el celular, se suben solos`;
+  const pend = todos().filter(m => m.estado !== 'pasado').length;
+  $('badge').textContent = pend; $('badge').classList.toggle('hidden', !pend);
+}
+function pintarTodo() { pintarAtajos(); pintarLista(); pintarCola(); }
+
+/* ================= Navegación y login ================= */
+document.querySelector('nav').onclick = e => {
+  const b = e.target.closest('button[data-v]'); if (!b) return;
+  document.querySelectorAll('nav button[data-v]').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('main > section').forEach(s => s.classList.toggle('hidden', s.id !== 'v-' + b.dataset.v));
+  window.scrollTo(0, 0);
+};
+$('salir-btn').onclick = async () => {
+  if (L.cola.length && !confirm(`Hay ${L.cola.length} sin subir. Si salís se pierden. ¿Salir igual?`)) return;
+  try { localStorage.removeItem(KEY()); } catch (e) {}
+  if (sb) await sb.auth.signOut().catch(() => {});
+  location.reload();
+};
+function mostrarLogin(msg) {
+  $('login').classList.remove('hidden');
+  $('login-err').classList.toggle('hidden', !msg); $('login-err').textContent = msg || '';
+}
+$('btn-google').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } });
+
+async function entrar(user) {
+  USER = user; $('login').classList.add('hidden');
+  cargarLocal(); iaPintar(); pintarTodo();
+  try {
+    if (!(await API.esDuenio())) { mostrarLogin('Esta app es privada y esa cuenta no tiene acceso.'); await sb.auth.signOut().catch(() => {}); return; }
+  } catch (e) { if (navigator.onLine) console.warn(e); }
+  await refrescar(); subirCola();
+}
+
+(async function inicio() {
+  iaPintar();
+  if (!sb) { USER = { id: 'local' }; cargarLocal(); pintarTodo(); return; }   // sin nube: modo prueba
+  const p = new URLSearchParams(location.search + '&' + location.hash.slice(1));
+  if (p.get('error_description')) {
+    history.replaceState(null, '', location.pathname);
+    return mostrarLogin(/autorizad|database error|saving new user/i.test(p.get('error_description')) ? 'Esa cuenta no tiene acceso.' : 'No se pudo entrar: ' + p.get('error_description'));
+  }
+  const { data } = await sb.auth.getSession().catch(() => ({ data: {} }));
+  if (data?.session) entrar(data.session.user); else mostrarLogin();
+  sb.auth.onAuthStateChange((ev, s) => { if (ev === 'SIGNED_IN' && s && USER?.id !== s.user.id) entrar(s.user); });
+})();
+
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+}
