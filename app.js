@@ -214,7 +214,7 @@ $('ia-enviar').onclick = async () => {
   try {
     const filas = await API.ia(texto, contextoIA(texto));
     if (!filas.length) { iaEstado('La IA no encontró movimientos en eso. Probá contarlo de otra forma o cargalo a mano.'); return; }
-    REV = filas.map(f => completar({ ...f, id: uid(), dictado: texto }));
+    REV = filas.map(f => montoDeLaUltimaVez(completar({ ...f, id: uid(), dictado: texto })));
     pintarRevision();
     iaEstado(`${REV.length === 1 ? 'Quedó 1 fila' : `Quedaron ${REV.length} filas`}: revisalas abajo (tocá una para cambiarla).`);
   } catch (e) {
@@ -256,12 +256,18 @@ function itemHTML(m, { quien = 'rev', idx = 0 } = {}) {
   const s = tr ? 'Transferencia' : [m.donde, m.donde2, m.cuenta].filter(Boolean).join(' · ');
   const probs = quien === 'rev' ? problemas(m) : [];
   const duda = [...probs, ...(quien === 'rev' && m.dudas ? [m.dudas] : [])];
-  const tags = (m.devolucion ? '<span class="tag">↩ te devolvieron</span>' : '') + (m.estado === 'pasado' ? '<span class="tag">✓ en el Excel</span>' : '') +
+  const veces = quien === 'rev' ? vecesDe(m) : null;
+  const tags = (veces === null ? '' : `<span class="tag">${veces ? '×' + veces : 'nueva'}</span>`) + (m.devolucion ? '<span class="tag">↩ te devolvieron</span>' : '') + (m.estado === 'pasado' ? '<span class="tag">✓ en el Excel</span>' : '') +
     (m.local ? '<span class="tag">⏳ sin subir</span>' : '');
   return `<button class="item ${ing ? 'ing' : ''} ${m.estado === 'pasado' ? 'pasado' : ''} ${duda.length ? 'duda' : ''}" data-q="${quien}" data-i="${idx}" data-id="${esc(m.id)}">
     <span class="mid"><div class="t">${esc(t)}${tags}</div><div class="s">${esc(s)}</div>
     ${duda.length ? `<div class="d">⚠ ${esc(duda.join(' · '))}</div>` : ''}</span>
-    <span class="amt">${ing ? '+' : ''}${money(m.monto, m.moneda)}<small>${fechaCorta(m.fecha)}</small></span></button>`;
+    <span class="amt">${ing ? '+' : ''}${money(m.monto, m.moneda)}<small>${fechaCorta(m.fecha)}</small></span></button>` +
+    (quien === 'rev' ? altsHTML(m, idx) : '');
+}
+function altsHTML(m, idx) {
+  const al = alternativas(m); if (!al.length) return '';
+  return `<div class="alts"><span>¿O era…?</span>${al.map((g, a) => `<button class="chip small" data-alt="${idx}:${a}">${esc([g.c, g.r !== g.c ? g.r : '', g.d2 && g.d2 !== g.c ? g.d2 : g.d !== g.c ? g.d : ''].filter(Boolean).join(' · '))} <small>×${g.n}</small></button>`).join('')}</div>`;
 }
 function fechaCorta(iso) {
   if (iso === hoyISO()) return 'hoy';
@@ -297,17 +303,58 @@ function encolar(lista) {
 function atajos() {
   const desde = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
   // Sin transferencias, devoluciones ni lo que Claude carga solo (hoja Automáticos); un atajo por cada texto visible
-  // Un atajo por gasto (sin importar la cuenta): trae la cuenta y el monto de la última vez
+  return grupos(c => !c.dev && !c.auto && c.u >= desde).sort((a, b) => b.n - a.n).slice(0, 14);
+}
+const claveCombo = c => [c.t, c.c, c.r, c.d, c.d2].map(norm).join('|');
+const claveMov = m => [m.tipo, m.categoria, m.razon, m.donde, m.donde2].map(norm).join('|');
+// Un grupo por gasto (sin importar la cuenta), con la cuenta y el monto de la última vez
+function grupos(filtro) {
   const grupos = new Map();
   for (const c of combos()) {
-    if (c.t === 'Transferencia' || c.dev || c.auto || c.u < desde) continue;
-    const k = [c.t, c.c, c.r, c.d, c.d2].map(norm).join('|');
+    if (c.t === 'Transferencia' || !filtro(c)) continue;
+    const k = claveCombo(c);
     const g = grupos.get(k);
     if (!g) grupos.set(k, { ...c, n1: c.n });
     // Manda la última vez, pero una cuenta usada una sola vez no le gana a una habitual
     else { const n = g.n + c.n; const mejor = (c.n > 1) !== (g.n1 > 1) ? c.n > 1 : c.u > g.u; if (mejor) Object.assign(g, c, { n1: c.n }); g.n = n; }
   }
-  return [...grupos.values()].map(ultimoDeLaApp).sort((a, b) => b.n - a.n).slice(0, 14);
+  return [...grupos.values()].map(ultimoDeLaApp);
+}
+// Cuántas veces anotaste esa misma combinación (con cualquier cuenta)
+function vecesDe(m) {
+  if (m.tipo === 'Transferencia') return null;
+  const k = claveMov(m);
+  return combos().filter(c => !c.dev === !m.devolucion && claveCombo(c) === k).reduce((s, c) => s + c.n, 0);
+}
+function grupoDe(m) { const k = claveMov(m); return grupos(c => !c.dev === !m.devolucion).find(g => claveCombo(g) === k) || null; }
+// Hasta 3 combinaciones parecidas para cuando la IA dudó o inventó algo
+function alternativas(m) {
+  // Solo si la IA dudó de QUÉ fue (no del monto ni de la cuenta) o armó una combinación que nunca usaste
+  const dudaDeQue = (m.dudas || '').split(/\s*[;·]\s*/).some(d => d && !/monto|cuenta|pag[oó]|lleg/i.test(d));
+  if (m.tipo === 'Transferencia' || !(dudaDeQue || vecesDe(m) === 0)) return [];
+  const pal = unicos(norm([m.dictado, m.categoria, m.razon, m.donde, m.donde2].join(' ')).split(/[^a-z0-9ñ]+/).filter(w => w.length >= 3));
+  const k = claveMov(m);
+  return grupos(c => !c.dev === !m.devolucion && c.t === m.tipo)
+    .filter(g => claveCombo(g) !== k)
+    .map(g => {
+      const campos = norm([g.c, g.r, g.d, g.d2].join(' '));
+      let p = norm(g.c) === norm(m.categoria) ? 4 : 0;
+      for (const w of pal) if (campos.includes(w)) p += 2;
+      return [p + Math.log(1 + g.n) / 4, p, g];
+    }).filter(x => x[1] >= 2).sort((a, b) => b[0] - a[0]).slice(0, 3).map(x => x[2]);
+}
+function usarAlternativa(i, a) {
+  const m = REV[i]; const g = alternativas(m)[a]; if (!g) return;
+  REV[i] = completar({ ...m, categoria: g.c, razon: g.r, donde: g.d, donde2: g.d2, localidad: g.l || m.localidad,
+    cuenta: m.cuenta || g.cta, monto: m.monto || g.m, moneda: m.monto ? m.moneda : (g.mon || m.moneda), dudas: '' });
+  pintarRevision();
+}
+// Sin monto: pone el de la última vez de ese gasto (y la cuenta, si faltaba)
+function montoDeLaUltimaVez(m) {
+  if (m.monto > 0 || m.tipo === 'Transferencia') return m;
+  const g = grupoDe(m); if (!g?.m) return m;
+  return { ...m, monto: g.m, moneda: g.mon || 'ARS', cuenta: m.cuenta || g.cta,
+    dudas: [...m.dudas.split(/\s*[;·]\s*/).filter(d => d && !/no dijo el monto/i.test(d)), 'puse el monto de la última vez'].join(' · ') };
 }
 // Si lo cargaste en la app después de la última sincronización, manda lo de la app
 function ultimoDeLaApp(c) {
@@ -316,7 +363,7 @@ function ultimoDeLaApp(c) {
     .sort((a, b) => (b.fecha + (b.creado || '')).localeCompare(a.fecha + (a.creado || '')))[0];
   return m ? { ...c, cta: m.cuenta || c.cta, m: m.monto, mon: m.moneda, l: m.localidad || c.l } : c;
 }
-const etiquetaAtajo = c => `${c.t === 'Ingreso' ? '+ ' : ''}${esc(c.r && c.r !== c.c ? `${c.c} · ${c.r}` : c.c)}${c.d && c.d !== c.c ? ` <small>${esc(c.d2 && c.d2 !== c.d ? c.d2 : c.d)}</small>` : ''} <small>· ${esc(c.cta)}</small>`;
+const etiquetaAtajo = c => `${c.t === 'Ingreso' ? '+ ' : ''}${esc(c.r && c.r !== c.c ? `${c.c} · ${c.r}` : c.c)}${c.d && c.d !== c.c ? ` <small>${esc(c.d2 && c.d2 !== c.d ? c.d2 : c.d)}</small>` : ''} <small>· ${esc(c.cta)}</small> <small class="veces">×${c.n}</small>`;
 function pintarAtajos() {
   const a = atajos();
   $('atajos-wrap').classList.toggle('hidden', !a.length);
@@ -435,6 +482,8 @@ function pintarLista() {
   $('lista').innerHTML = html;
 }
 document.addEventListener('click', e => {
+  const alt = e.target.closest('[data-alt]');
+  if (alt) { const [i, a] = alt.dataset.alt.split(':').map(Number); return usarAlternativa(i, a); }
   const it = e.target.closest('.item'); if (!it) return;
   if (it.dataset.q === 'rev') return abrirEditor(REV[+it.dataset.i], { modo: 'rev', idx: +it.dataset.i });
   const m = todos().find(x => x.id === it.dataset.id); if (!m) return;
