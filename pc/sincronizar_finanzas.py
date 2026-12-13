@@ -30,6 +30,7 @@ XLSM = os.path.join(CARPETA, 'Finanzas.xlsm')
 INSERTAR = os.path.join(CARPETA, 'Cruce', 'insertar', 'insertar_filas.py')
 TOKEN = open(os.path.expanduser(CFG['token_archivo']), encoding='utf-8').read().strip()
 ORIGEN = 'App Mis Finanzas'
+COLOR_APP = 'DDEBF7'   # celeste clarito: fecha de lo que pasa la app (el verde es de lo que carga Claude)
 TIPOS = ('Gasto', 'Ingreso', 'Transferencia')
 
 
@@ -173,7 +174,7 @@ def pasar_al_excel():
         w = csv.DictWriter(fh, cols, delimiter=';')
         w.writeheader()
         w.writerows(filas)
-    r = subprocess.run([sys.executable, INSERTAR, XLSM, csv_path, salida], capture_output=True, text=True, encoding='utf-8', errors='replace')
+    r = subprocess.run([sys.executable, INSERTAR, XLSM, csv_path, salida, '--color=' + COLOR_APP], capture_output=True, text=True, encoding='utf-8', errors='replace')
     if r.returncode != 0 or not os.path.exists(salida):
         raise SystemExit('Falló insertar_filas.py, no se tocó el Excel:\n' + (r.stderr or r.stdout)[-1500:])
 
