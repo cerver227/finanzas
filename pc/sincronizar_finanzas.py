@@ -86,10 +86,10 @@ def es_automatico(autos, t, c, r, d, d2):
     return any(a['t'] == t and a['c'] == c and ok(r, a['r']) and ok(d, a['d']) and ok(d2, a['d2']) for a in autos)
 
 
-def filas_gastos(wb):
+def filas_gastos(wb, max_col=12):
     ws = wb['Gastos']
     out = []
-    for r in ws.iter_rows(min_row=3, max_col=12, values_only=True):
+    for r in ws.iter_rows(min_row=3, max_col=max_col, values_only=True):
         if r[0] is None:
             continue
         out.append(r)
@@ -195,9 +195,32 @@ def pasar_al_excel():
     return len(filas)
 
 
+DIAS_RECIENTES = 45
+
+
+def recientes(filas, hoy):
+    """Las filas del Excel de los últimos 45 días, para ver en la app qué ya está cargado."""
+    desde = hoy - dt.timedelta(days=DIAS_RECIENTES)
+    txt = lambda v: '' if v is None else str(v).strip()
+    out = []
+    for r in filas:
+        f = r[0].date() if isinstance(r[0], dt.datetime) else None
+        if not f or f < desde or f > hoy + dt.timedelta(days=1):
+            continue
+        ars = r[8] if isinstance(r[8], (int, float)) else None
+        usd = r[9] if isinstance(r[9], (int, float)) and r[9] else None
+        if ars is None and usd is None:
+            continue
+        origen = txt(r[33]) if len(r) > 33 else ''
+        quien = 'app' if origen.startswith('App Mis Finanzas') else 'claude' if origen.startswith('Claude') else ''
+        out.append(dict(f=f.isoformat(), t=txt(r[2]), c=txt(r[3]), r=txt(r[4]), d=txt(r[5]), d2=txt(r[6]), cta=txt(r[11]),
+                        ars=round(ars, 2) if ars is not None else None, usd=round(usd, 2) if usd is not None else None, q=quien))
+    return out
+
+
 def subir_catalogo():
     wb = leer_libro(XLSM)
-    filas = filas_gastos(wb)
+    filas = filas_gastos(wb, max_col=34)
     autos = leer_automaticos(wb)
     wb.close()
     hoy = dt.date.today()
@@ -239,13 +262,14 @@ def subir_catalogo():
         'localidades': [l for l, _ in localidades.most_common(20)],
         'combos': [dict(t=k[0], c=k[1], r=k[2], d=k[3], d2=k[4], l=k[5], cta=k[6], dev=k[7], auto=int(not k[7] and es_automatico(autos, k[0], k[1], k[2], k[3], k[4])), n=v['n'], u=v['u'], m=v.get('m'), mon=v.get('mon', 'ARS')) for k, v in lista],
         'automaticos': [a['que'] for a in autos],
+        'recientes': recientes(filas, hoy),
     }
     if PROBAR:
         print('Catálogo (prueba): %d combinaciones, %d cuentas. No se subió.' % (len(datos['combos']), len(datos['cuentas'])))
         print('Automáticos fuera de los atajos:', sorted({'%s · %s · %s' % (c['c'], c['r'], c['cta']) for c in datos['combos'] if c['auto']}))
         return
     rpc('fin_pc_catalogo', token=TOKEN, datos=datos)
-    print('Catálogo actualizado en la nube: %d combinaciones, %d cuentas, %d automáticos fuera de los atajos.' % (len(datos['combos']), len(datos['cuentas']), sum(c['auto'] for c in datos['combos'])))
+    print('Catálogo actualizado en la nube: %d combinaciones, %d cuentas, %d automáticos fuera de los atajos, %d filas del último mes y medio para ver en la app.' % (len(datos['combos']), len(datos['cuentas']), sum(c['auto'] for c in datos['combos']), len(datos['recientes'])))
 
 
 if __name__ == '__main__':

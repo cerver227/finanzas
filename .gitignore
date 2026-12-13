@@ -6,3 +6,4 @@ token*.txt
 *.xlsx
 *.csv
 __pycache__/
+zz_*

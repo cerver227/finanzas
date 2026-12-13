@@ -96,3 +96,4 @@ nav button.on{color:var(--accent);font-weight:600}
 
 .alts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:-4px 0 12px 4px;font-size:12px;color:var(--muted,#64748b)}
 .chip .veces{opacity:.6}
+.item.excel{background:transparent;cursor:default}

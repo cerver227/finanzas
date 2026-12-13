@@ -257,7 +257,7 @@ function itemHTML(m, { quien = 'rev', idx = 0 } = {}) {
   const probs = quien === 'rev' ? problemas(m) : [];
   const duda = [...probs, ...(quien === 'rev' && m.dudas ? [m.dudas] : [])];
   const veces = quien === 'rev' ? vecesDe(m) : null;
-  const tags = (veces === null ? '' : `<span class="tag">${veces ? '×' + veces : 'nueva'}</span>`) + (m.devolucion ? '<span class="tag">↩ te devolvieron</span>' : '') + (m.estado === 'pasado' ? '<span class="tag">✓ en el Excel</span>' : '') +
+  const tags = (veces === null ? '' : `<span class="tag">${veces ? '×' + veces : 'nueva'}</span>`) + (m.devolucion ? '<span class="tag">↩ te devolvieron</span>' : '') + (m.estado === 'pasado' ? '<span class="tag">✓ en el Excel</span>' : quien === 'lista' ? '<span class="tag">⏳ falta pasar</span>' : '') +
     (m.local ? '<span class="tag">⏳ sin subir</span>' : '');
   return `<button class="item ${ing ? 'ing' : ''} ${m.estado === 'pasado' ? 'pasado' : ''} ${duda.length ? 'duda' : ''}" data-q="${quien}" data-i="${idx}" data-id="${esc(m.id)}">
     <span class="mid"><div class="t">${esc(t)}${tags}</div><div class="s">${esc(s)}</div>
@@ -471,15 +471,36 @@ function todos() {
   const ids = new Set(L.cola.map(m => m.id));
   return [...L.cola, ...L.movs.filter(m => !ids.has(m.id))];
 }
+// Lista: lo cargado en la app que todavía no está en el Excel + lo que ya está en el Excel (último mes y medio)
 function pintarLista() {
-  const ms = todos().sort((a, b) => b.fecha.localeCompare(a.fecha));
-  if (!ms.length) { $('lista').innerHTML = '<div class="empty">No hay nada cargado esperando.</div>'; return; }
+  const foto = L.cat?.actualizado || '';
+  const app = todos().filter(m => m.estado !== 'pasado' || !L.cat?.recientes || (m.pasado_el || '') > foto)
+    .map(m => ({ fecha: m.fecha, html: itemHTML(m, { quien: 'lista' }), orden: 1 }));
+  const excel = (L.cat?.recientes || []).map((x, i) => ({ fecha: x.f, html: filaExcelHTML(x), orden: 2, i }));
+  const ms = [...app, ...excel].sort((a, b) => b.fecha.localeCompare(a.fecha) || a.orden - b.orden || (b.i ?? 0) - (a.i ?? 0));
+  $('lista-info').textContent = L.cat?.recientes
+    ? `Lo del Excel está al ${new Date(foto).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })} (la última vez que corriste el sincronizador en la compu).`
+    : 'Cuando corras el sincronizador en la compu, acá también vas a ver lo que ya está en el Excel.';
+  if (!ms.length) { $('lista').innerHTML = '<div class="empty">No hay nada cargado.</div>'; return; }
   let html = '', dia = null;
   for (const m of ms) {
     if (m.fecha !== dia) { dia = m.fecha; html += `<div class="day"><span>${cap(fechaCorta(dia))}</span></div>`; }
-    html += itemHTML(m, { quien: 'lista' });
+    html += m.html;
   }
   $('lista').innerHTML = html;
+}
+// Una fila tal como está en Finanzas.xlsm (solo para ver)
+function filaExcelHTML(x) {
+  const tr = x.t === 'Transferencia', ing = x.t === 'Ingreso', neg = (x.ars ?? x.usd) < 0;
+  const monto = Math.abs(x.usd ?? x.ars), mon = x.usd != null ? 'USD' : 'ARS';
+  const t = tr ? (neg ? `Entra a ${x.cta}` : `Sale de ${x.cta}`) : [x.c, x.r !== x.c ? x.r : ''].filter(Boolean).join(' · ');
+  const s = tr ? 'Transferencia' : [x.d, x.d2 !== x.d ? x.d2 : '', x.cta].filter(Boolean).join(' · ');
+  const tag = x.q === 'app' ? '<span class="tag">📱 app</span>' : x.q === 'claude' ? '<span class="tag">🤖 Claude</span>' : '';
+  const dev = x.t === 'Gasto' && neg;
+  const signo = ing || dev ? '+' : tr ? (neg ? '+' : '−') : '';
+  return `<div class="item excel ${ing || dev ? 'ing' : ''}">
+    <span class="mid"><div class="t">${esc(t)}${dev ? '<span class="tag">↩ te devolvieron</span>' : ''}${tag}</div><div class="s">${esc(s)}</div></span>
+    <span class="amt">${signo}${money(monto, mon)}<small>${ing || tr || dev ? esc(x.t) : ''}</small></span></div>`;
 }
 document.addEventListener('click', e => {
   const alt = e.target.closest('[data-alt]');
