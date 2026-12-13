@@ -303,22 +303,30 @@ function encolar(lista) {
 function atajos() {
   const desde = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
   // Sin transferencias, devoluciones ni lo que Claude carga solo (hoja Automáticos); un atajo por cada texto visible
-  return grupos(c => !c.dev && !c.auto && c.u >= desde).sort((a, b) => b.n - a.n).slice(0, 14);
+  return grupos(c => !c.dev && !c.auto && c.u >= desde, true).sort((a, b) => b.n - a.n).slice(0, 14);
 }
 const claveCombo = c => [c.t, c.c, c.r, c.d, c.d2].map(norm).join('|');
 const claveMov = m => [m.tipo, m.categoria, m.razon, m.donde, m.donde2].map(norm).join('|');
 // Un grupo por gasto (sin importar la cuenta), con la cuenta y el monto de la última vez
-function grupos(filtro) {
-  const grupos = new Map();
+// sinD2: junta las variantes de Dónde 2 (lo específico); Dónde 2 queda solo si casi siempre es el mismo
+const claveSinD2 = c => [c.t, c.c, c.r, c.d].map(norm).join('|');
+function grupos(filtro, sinD2 = false) {
+  const grupos = new Map(), clave = sinD2 ? claveSinD2 : claveCombo;
   for (const c of combos()) {
     if (c.t === 'Transferencia' || !filtro(c)) continue;
-    const k = claveCombo(c);
-    const g = grupos.get(k);
-    if (!g) grupos.set(k, { ...c, n1: c.n });
+    const k = clave(c);
+    let g = grupos.get(k);
+    if (!g) { g = { ...c, n1: c.n, d2s: {} }; grupos.set(k, g); }
     // Manda la última vez, pero una cuenta usada una sola vez no le gana a una habitual
-    else { const n = g.n + c.n; const mejor = (c.n > 1) !== (g.n1 > 1) ? c.n > 1 : c.u > g.u; if (mejor) Object.assign(g, c, { n1: c.n }); g.n = n; }
+    else { const n = g.n + c.n; const mejor = (c.n > 1) !== (g.n1 > 1) ? c.n > 1 : c.u > g.u; if (mejor) Object.assign(g, c, { n1: c.n, d2s: g.d2s }); g.n = n; }
+    g.d2s[c.d2] = (g.d2s[c.d2] || 0) + c.n;
   }
-  return [...grupos.values()].map(ultimoDeLaApp);
+  const out = [...grupos.values()];
+  if (sinD2) for (const g of out) {
+    const [d2, n] = Object.entries(g.d2s).sort((a, b) => b[1] - a[1])[0] || ['', 0];
+    g.d2 = n >= 0.8 * g.n ? d2 : '';
+  }
+  return out.map(g => ultimoDeLaApp(g, sinD2));
 }
 // Cuántas veces anotaste esa misma combinación (con cualquier cuenta)
 function vecesDe(m) {
@@ -357,13 +365,14 @@ function montoDeLaUltimaVez(m) {
     dudas: [...m.dudas.split(/\s*[;·]\s*/).filter(d => d && !/no dijo el monto/i.test(d)), 'puse el monto de la última vez'].join(' · ') };
 }
 // Si lo cargaste en la app después de la última sincronización, manda lo de la app
-function ultimoDeLaApp(c) {
-  const k = [c.t, c.c, c.r, c.d, c.d2].map(norm).join('|');
-  const m = (L.movs || []).filter(x => !x.devolucion && [x.tipo, x.categoria, x.razon, x.donde, x.donde2].map(norm).join('|') === k && x.fecha >= c.u)
+function ultimoDeLaApp(c, sinD2 = false) {
+  const campos = x => [x.tipo, x.categoria, x.razon, x.donde, ...(sinD2 ? [] : [x.donde2])];
+  const k = (sinD2 ? [c.t, c.c, c.r, c.d] : [c.t, c.c, c.r, c.d, c.d2]).map(norm).join('|');
+  const m = (L.movs || []).filter(x => !x.devolucion && campos(x).map(norm).join('|') === k && x.fecha >= c.u)
     .sort((a, b) => (b.fecha + (b.creado || '')).localeCompare(a.fecha + (a.creado || '')))[0];
   return m ? { ...c, cta: m.cuenta || c.cta, m: m.monto, mon: m.moneda, l: m.localidad || c.l } : c;
 }
-const etiquetaAtajo = c => `${c.t === 'Ingreso' ? '+ ' : ''}${esc(c.r && c.r !== c.c ? `${c.c} · ${c.r}` : c.c)}${c.d && c.d !== c.c ? ` <small>${esc(c.d2 && c.d2 !== c.d ? c.d2 : c.d)}</small>` : ''} <small>· ${esc(c.cta)}</small> <small class="veces">×${c.n}</small>`;
+const etiquetaAtajo = c => `${c.t === 'Ingreso' ? '+ ' : ''}${esc(c.r && c.r !== c.c ? `${c.c} · ${c.r}` : c.c)}${c.d && c.d !== c.c ? ` <small>${esc(c.d)}</small>` : ''} <small>· ${esc(c.cta)}</small> <small class="veces">×${c.n}</small>`;
 function pintarAtajos() {
   const a = atajos();
   $('atajos-wrap').classList.toggle('hidden', !a.length);
@@ -371,7 +380,7 @@ function pintarAtajos() {
   $('atajos').onclick = e => {
     const b = e.target.closest('.chip'); if (!b) return;
     const c = a[+b.dataset.i];
-    abrirEditor(completar({ tipo: c.t, categoria: c.c, razon: c.r, donde: c.d, donde2: c.d2, localidad: c.l, cuenta: c.cta, monto: c.m, moneda: c.mon }), { modo: 'nuevo', foco: 'monto' });
+    abrirEditor(completar({ tipo: c.t, categoria: c.c, razon: c.r, donde: c.d, donde2: c.d2, localidad: c.l, cuenta: c.cta, monto: c.m, moneda: c.mon }), { modo: 'nuevo', foco: c.d2 ? 'monto' : 'donde2' });
   };
   $('cat-info').textContent = L.cat?.actualizado
     ? `Catálogo de la planilla: ${combos().length} combinaciones · actualizado ${new Date(L.cat.actualizado).toLocaleDateString('es-AR')}`
@@ -396,6 +405,7 @@ function abrirEditor(m, opc) {
   pintarEditor();
   $('modal').classList.remove('hidden');
   if (opc.foco === 'monto') setTimeout(() => { $('e-monto').focus(); $('e-monto').select(); }, 50);
+  if (opc.foco === 'donde2') setTimeout(() => $('e-donde2').focus(), 50);
 }
 function leerEditor() {
   for (const k of ['categoria', 'razon', 'donde', 'donde2', 'localidad', 'nota', 'fecha']) E[k] = $('e-' + k).value.trim();
@@ -518,7 +528,34 @@ function pintarCola() {
   const pend = todos().filter(m => m.estado !== 'pasado').length;
   $('badge').textContent = pend; $('badge').classList.toggle('hidden', !pend);
 }
-function pintarTodo() { pintarAtajos(); pintarLista(); pintarCola(); }
+/* ================= Tabla como en el Excel ================= */
+let TABLA_N = 30;
+function filasTabla() {
+  const foto = L.cat?.actualizado || '';
+  const app = todos().filter(m => m.estado !== 'pasado' || !L.cat?.recientes || (m.pasado_el || '') > foto).flatMap(m => {
+    const base = { f: m.fecha, t: m.tipo, c: m.categoria, r: m.razon, d: m.donde, d2: m.donde2, l: m.localidad, usd: null, q: 'pend' };
+    const v = n => m.moneda === 'USD' ? { usd: n } : { ars: n };
+    if (m.tipo === 'Transferencia') return [{ ...base, ...v(m.monto), cta: m.cuenta, d: '', d2: '' }, { ...base, ...v(-m.monto), cta: m.cuenta_destino, d: '', d2: '' }];
+    return [{ ...base, ...v(m.tipo === 'Ingreso' || m.devolucion ? -m.monto : m.monto), cta: m.cuenta }];
+  });
+  // El Excel viene en el orden de la planilla: lo último anotado de cada día, último
+  const excel = (L.cat?.recientes || []).map((x, i) => ({ ...x, i }));
+  return [...app, ...excel].sort((a, b) => b.f.localeCompare(a.f) || (a.q === 'pend' ? -1 : b.q === 'pend' ? 1 : b.i - a.i));
+}
+function pintarTabla() {
+  const filas = filasTabla();
+  $('tabla-wrap').classList.toggle('hidden', !filas.length);
+  if (!filas.length) return;
+  const ddmm = iso => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+  const num = x => x.usd != null ? 'US$ ' + nf.format(x.usd) : nf.format(x.ars ?? 0);
+  $('tabla').innerHTML = '<thead><tr><th>Fecha</th><th>Tipo</th><th>Categoría</th><th>Razón</th><th>Dónde</th><th>Dónde 2</th><th class="n">ARS</th><th>Cuenta</th></tr></thead><tbody>' +
+    filas.slice(0, TABLA_N).map(x => `<tr class="${x.q === 'pend' ? 'pend' : ''}">
+      <td>${ddmm(x.f)}${x.q === 'pend' ? ' ⏳' : x.q === 'app' ? ' 📱' : x.q === 'claude' ? ' 🤖' : ''}</td><td>${esc(x.t)}</td><td>${esc(x.c)}</td><td>${esc(x.r)}</td>
+      <td>${esc(x.d)}</td><td>${esc(x.d2)}</td><td class="n ${(x.usd ?? x.ars) < 0 ? 'neg' : ''}">${num(x)}</td><td>${esc(x.cta)}</td></tr>`).join('') + '</tbody>';
+  $('tabla-mas').classList.toggle('hidden', filas.length <= TABLA_N);
+}
+$('tabla-mas').onclick = () => { TABLA_N += 50; pintarTabla(); };
+function pintarTodo() { pintarAtajos(); pintarLista(); pintarCola(); pintarTabla(); }
 
 /* ================= Navegación y login ================= */
 document.querySelector('nav').onclick = e => {

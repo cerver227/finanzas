@@ -97,3 +97,14 @@ nav button.on{color:var(--accent);font-weight:600}
 .alts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:-4px 0 12px 4px;font-size:12px;color:var(--muted,#64748b)}
 .chip .veces{opacity:.6}
 .item.excel{background:transparent;cursor:default}
+
+.tabla-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+#tabla{border-collapse:collapse;font-size:12px;white-space:nowrap;min-width:100%}
+#tabla th,#tabla td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+#tabla th{position:sticky;top:0;background:var(--chip);font-weight:600}
+#tabla td:first-child,#tabla th:first-child{position:sticky;left:0;background:var(--card);z-index:1}
+#tabla th:first-child{background:var(--chip)}
+#tabla .n{text-align:right;font-variant-numeric:tabular-nums}
+#tabla .neg{color:var(--income)}
+#tabla tr.pend td{background:#fff7ed}
+@media (prefers-color-scheme:dark){#tabla tr.pend td{background:#2a2117}}
