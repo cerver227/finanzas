@@ -113,7 +113,8 @@ def armar_csv(movs, wb):
             for cuenta, signo in ((m['cuenta'], 1), (m['cuenta_destino'], -1)):
                 filas.append(dict(base, categoria='Transferencia', razon='Transferencia', donde='', donde2='', ars=ars(signo), cuenta=cuenta))
         else:
-            signo = -1 if m['tipo'] == 'Ingreso' else 1
+            # Ingreso y devolución de un gasto van en negativo (la devolución es la misma fila del gasto)
+            signo = -1 if m['tipo'] == 'Ingreso' or m.get('devolucion') else 1
             filas.append(dict(base, categoria=m['categoria'], razon=m['razon'], donde=m['donde'], donde2=m['donde2'], ars=ars(signo), cuenta=m['cuenta']))
     return filas
 
@@ -188,7 +189,9 @@ def subir_catalogo():
             cuentas[cuenta] += 1
         if txt(r[7]):
             localidades[txt(r[7])] += 1
-        k = (tipo, txt(r[3]), txt(r[4]), txt(r[5]), txt(r[6]), txt(r[7]), cuenta)
+        ars = r[8]
+        dev = int(tipo == 'Gasto' and ((isinstance(ars, (int, float)) and ars < 0) or (isinstance(ars, str) and ars.replace(' ', '').startswith('=-'))))
+        k = (tipo, txt(r[3]), txt(r[4]), txt(r[5]), txt(r[6]), txt(r[7]), cuenta, dev)
         c = combos.get(k) or {'n': 0, 'u': ''}
         c['n'] += 1
         c['u'] = max(c['u'], f.isoformat())
@@ -201,7 +204,7 @@ def subir_catalogo():
         'tipos': list(TIPOS),
         'cuentas': [c for c, _ in cuentas.most_common()],
         'localidades': [l for l, _ in localidades.most_common(20)],
-        'combos': [dict(t=k[0], c=k[1], r=k[2], d=k[3], d2=k[4], l=k[5], cta=k[6], n=v['n'], u=v['u']) for k, v in lista],
+        'combos': [dict(t=k[0], c=k[1], r=k[2], d=k[3], d2=k[4], l=k[5], cta=k[6], dev=k[7], n=v['n'], u=v['u']) for k, v in lista],
     }
     if PROBAR:
         print('Catálogo (prueba): %d combinaciones, %d cuentas. No se subió.' % (len(datos['combos']), len(datos['cuentas'])))

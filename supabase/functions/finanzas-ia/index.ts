@@ -28,9 +28,10 @@ const FILA = {
     cuenta: S,
     cuenta_destino: S,
     nota: S,
+    devolucion: { type: 'boolean' },
     dudas: S,
   },
-  required: ['tipo', 'fecha', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'dudas'],
+  required: ['tipo', 'fecha', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'devolucion', 'dudas'],
   additionalProperties: false,
 };
 const SCHEMA = {
@@ -43,12 +44,13 @@ const SISTEMA = `Sos el asistente de la planilla de finanzas personales de una p
 
 El texto viene de un DICTADO del celular: puede tener palabras mal transcriptas, cortadas o que suenan parecido. Interpretá por cómo suena y por el contexto.
 
-Cada fila tiene: tipo, fecha, categoria, razon, donde, donde2, localidad, monto, moneda, cuenta, cuenta_destino, nota, dudas.
+Cada fila tiene: tipo, fecha, categoria, razon, donde, donde2, localidad, monto, moneda, cuenta, cuenta_destino, nota, devolucion, dudas.
 
 Reglas:
 - Una fila por cada gasto, ingreso o transferencia que mencione. Si en una frase cuenta varias cosas, devolvé varias filas.
-- tipo: "Gasto" (pagó algo), "Ingreso" (le entró plata: sueldo, le pagaron, le devolvieron un préstamo) o "Transferencia" (movió SU plata de una cuenta suya a otra suya; ej. "pasé 100 mil de Santander a Mercado Pago").
+- tipo: "Gasto" (pagó algo), "Ingreso" (le entró plata: sueldo, cobró un trabajo, le prestaron, intereses) o "Transferencia" (movió SU plata de una cuenta suya a otra suya; ej. "pasé 100 mil de Santander a Mercado Pago").
 - monto: número positivo, sin signo, en la moneda que dijo. "24 lucas" o "24 mil" = 24000; "una luca" = 1000; "dos palos" = 2000000. moneda: "ARS" salvo que diga dólares ("USD").
+- devolucion: DEVOLUCIONES DE GASTOS. Cuando alguien le pasa/devuelve plata por algo que él pagó ("me pasaron", "me devolvieron", "me transfirieron su parte", "me pagaron lo de la cena"), NO es un Ingreso: es una fila tipo "Gasto" con devolucion=true y EXACTAMENTE la misma categoria, razon, donde, donde2 y localidad que el gasto al que corresponde (en la planilla va como la misma fila en negativo). Si en el mismo relato está el gasto, copiá sus valores; si no, usá la combinación de los ejemplos marcados "devolución" o la del gasto que describe. La cuenta es a dónde le llegó la plata, no con qué pagó él: si no lo dice, usá la cuenta más usada en los ejemplos marcados "devolución" (casi siempre MP) y mencionalo en "dudas". En todo lo demás devolucion=false.
 - fecha: AAAA-MM-DD. Usá la fecha de hoy que te paso para resolver "ayer", "el sábado", etc. Si no dice, la de hoy.
 - categoria, razon, donde, donde2, localidad: COPIÁ la forma de escribir de los EJEMPLOS y de las listas que te paso (mismas mayúsculas, mismas palabras, mismas abreviaturas). Si un ejemplo encaja con lo que contó, usá esa misma combinación completa. Solo inventá un valor nuevo si nada de lo conocido encaja, y en ese caso avisalo en "dudas".
 - cuenta: tiene que ser una de las CUENTAS conocidas, escrita igual. Interpretá: "mercado pago"/"MP" = la de Mercado Pago; "la visa"/"tarjeta de crédito"/"la tarjeta" = la de crédito; "la tarjeta de mercado pago"/"mercado crédito" = la de Mercado Crédito; "efectivo"/"cash"/"billetes" = Efectivo. Si no dice con qué pagó, usá la cuenta más usada para esa combinación en los ejemplos y mencionalo en "dudas".

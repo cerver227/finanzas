@@ -39,12 +39,14 @@ create table if not exists finanzas.movimientos (
   cuenta          text not null default '',
   cuenta_destino  text not null default '',
   nota            text not null default '',
+  devolucion      boolean not null default false, -- te devolvieron plata de un gasto: va al Excel como la misma fila en negativo
   dictado         text not null default '',      -- lo que dijiste, si vino de la IA (para mejorarla)
   estado          text not null default 'pendiente' check (estado in ('pendiente','pasado')),
   pasado_el       timestamptz,
   creado          timestamptz not null default now(),
   actualizado     timestamptz not null default now()
 );
+alter table finanzas.movimientos add column if not exists devolucion boolean not null default false;
 create index if not exists fin_mov_estado on finanzas.movimientos (user_id, estado, fecha);
 
 -- Catálogo de cómo anotás (lo arma la compu desde Finanzas.xlsm). Sin montos.
@@ -105,17 +107,18 @@ begin
   if jsonb_typeof(filas) <> 'array' or jsonb_array_length(filas) > 50 then raise exception 'FILAS_INVALIDAS'; end if;
   for f in select * from jsonb_array_elements(filas) loop
     insert into finanzas.movimientos as m (id, user_id, fecha, tipo, categoria, razon, donde, donde2, localidad,
-        monto, moneda, cuenta, cuenta_destino, nota, dictado)
+        monto, moneda, cuenta, cuenta_destino, nota, dictado, devolucion)
     values (left(f->>'id', 60), auth.uid(), (f->>'fecha')::date, f->>'tipo',
         left(coalesce(f->>'categoria',''),80), left(coalesce(f->>'razon',''),80), left(coalesce(f->>'donde',''),80),
         left(coalesce(f->>'donde2',''),80), left(coalesce(f->>'localidad',''),80),
         (f->>'monto')::numeric, coalesce(f->>'moneda','ARS'), left(coalesce(f->>'cuenta',''),60),
-        left(coalesce(f->>'cuenta_destino',''),60), left(coalesce(f->>'nota',''),300), left(coalesce(f->>'dictado',''),2000))
+        left(coalesce(f->>'cuenta_destino',''),60), left(coalesce(f->>'nota',''),300), left(coalesce(f->>'dictado',''),2000),
+        coalesce((f->>'devolucion')::boolean, false) and f->>'tipo' = 'Gasto')
     on conflict (id) do update set
         fecha = excluded.fecha, tipo = excluded.tipo, categoria = excluded.categoria, razon = excluded.razon,
         donde = excluded.donde, donde2 = excluded.donde2, localidad = excluded.localidad, monto = excluded.monto,
         moneda = excluded.moneda, cuenta = excluded.cuenta, cuenta_destino = excluded.cuenta_destino,
-        nota = excluded.nota, actualizado = now()
+        nota = excluded.nota, devolucion = excluded.devolucion, actualizado = now()
       where m.user_id = auth.uid() and m.estado = 'pendiente';
     n := n + 1;
   end loop;

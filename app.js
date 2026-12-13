@@ -69,8 +69,8 @@ function cargarLocal() {
   L.cola ||= []; L.movs ||= [];
 }
 
-const CAMPOS = ['id', 'fecha', 'tipo', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'dictado'];
-const limpio = m => Object.fromEntries(CAMPOS.map(k => [k, m[k] ?? (k === 'monto' ? 0 : '')]));
+const CAMPOS = ['id', 'fecha', 'tipo', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'devolucion', 'dictado'];
+const limpio = m => Object.fromEntries(CAMPOS.map(k => [k, m[k] ?? (k === 'monto' ? 0 : k === 'devolucion' ? false : '')]));
 
 // Sube la cola. Lo que no se pudo subir queda guardado en el celular.
 let subiendo = false;
@@ -114,7 +114,7 @@ function valoresDe(campo, filtro = {}) {
 // La combinación más usada que coincide con lo que ya está puesto (para completar lo que falta)
 function mejorCombo(m) {
   const pares = [['t', m.tipo], ['c', m.categoria], ['r', m.razon], ['d', m.donde], ['d2', m.donde2]].filter(([, v]) => v);
-  return combos().filter(c => pares.every(([k, v]) => norm(c[k]) === norm(v))).sort((a, b) => b.n - a.n)[0] || null;
+  return combos().filter(c => !c.dev === !m.devolucion && pares.every(([k, v]) => norm(c[k]) === norm(v))).sort((a, b) => b.n - a.n)[0] || null;
 }
 
 // Ejemplos para la IA: lo más parecido a lo que contaste + lo más usado
@@ -131,10 +131,10 @@ function contextoIA(texto) {
   const usados = [...cs].sort((a, b) => b.n - a.n).slice(0, 25);
   const ej = unicos([...parecidos, ...usados]);
   const porCat = {};
-  for (const c of cs) { if (c.t === 'Transferencia') continue; (porCat[c.c] ||= new Set()).add(c.r); }
+  for (const c of cs) { if (c.t === 'Transferencia' || c.dev) continue; (porCat[c.c] ||= new Set()).add(c.r); }
   const cats = Object.entries(porCat).slice(0, 60).map(([c, rs]) => `${c}: ${[...rs].slice(0, 10).join(', ')}`).join('\n');
-  return `CUENTAS conocidas: ${cuentas().join(', ')}\nLOCALIDADES: ${(L.cat?.localidades || []).join(', ')}\n\nCATEGORÍAS y sus razones:\n${cats}\n\nEJEMPLOS de cómo anota (tipo | categoria | razon | donde | donde2 | localidad | cuenta | veces):\n` +
-    ej.map(c => [c.t, c.c, c.r, c.d, c.d2, c.l, c.cta, c.n].join(' | ')).join('\n');
+  return `CUENTAS conocidas: ${cuentas().join(', ')}\nLOCALIDADES: ${(L.cat?.localidades || []).join(', ')}\n\nCATEGORÍAS y sus razones:\n${cats}\n\nEJEMPLOS de cómo anota (tipo | categoria | razon | donde | donde2 | localidad | cuenta | veces; "devolución" = le devolvieron plata de ese gasto):\n` +
+    ej.map(c => [c.t, c.c, c.r, c.d, c.d2, c.l, c.cta, c.n].join(' | ') + (c.dev ? ' | devolución' : '')).join('\n');
 }
 
 /* ================= Cargar con IA ================= */
@@ -231,6 +231,7 @@ function completar(f) {
     localidad: f.localidad ?? '', monto: Number(f.monto) > 0 ? Math.round(Number(f.monto) * 100) / 100 : 0,
     moneda: f.moneda === 'USD' ? 'USD' : 'ARS', cuenta: f.cuenta || '', cuenta_destino: f.cuenta_destino || '',
     nota: f.nota || '', dictado: f.dictado || '', dudas: f.dudas || '',
+    devolucion: f.tipo === 'Gasto' && (f.devolucion === true || f.devolucion === 'true'),
   };
   if (m.tipo === 'Transferencia') { m.categoria = m.razon = 'Transferencia'; m.donde = m.donde2 = ''; }
   else m.cuenta_destino = '';
@@ -249,12 +250,12 @@ function problemas(m) {
 /* ================= Revisión ================= */
 let REV = [];
 function itemHTML(m, { quien = 'rev', idx = 0 } = {}) {
-  const ing = m.tipo === 'Ingreso', tr = m.tipo === 'Transferencia';
+  const ing = m.tipo === 'Ingreso' || m.devolucion, tr = m.tipo === 'Transferencia';
   const t = tr ? `${m.cuenta} → ${m.cuenta_destino || '?'}` : [m.categoria, m.razon].filter(Boolean).join(' · ') || '(sin categoría)';
   const s = tr ? 'Transferencia' : [m.donde, m.donde2, m.cuenta].filter(Boolean).join(' · ');
   const probs = quien === 'rev' ? problemas(m) : [];
   const duda = [...probs, ...(quien === 'rev' && m.dudas ? [m.dudas] : [])];
-  const tags = (m.estado === 'pasado' ? '<span class="tag">✓ en el Excel</span>' : '') +
+  const tags = (m.devolucion ? '<span class="tag">↩ te devolvieron</span>' : '') + (m.estado === 'pasado' ? '<span class="tag">✓ en el Excel</span>' : '') +
     (m.local ? '<span class="tag">⏳ sin subir</span>' : '');
   return `<button class="item ${ing ? 'ing' : ''} ${m.estado === 'pasado' ? 'pasado' : ''} ${duda.length ? 'duda' : ''}" data-q="${quien}" data-i="${idx}" data-id="${esc(m.id)}">
     <span class="mid"><div class="t">${esc(t)}${tags}</div><div class="s">${esc(s)}</div>
@@ -294,7 +295,7 @@ function encolar(lista) {
 /* ================= Atajos ================= */
 function atajos() {
   const desde = new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10);
-  return combos().filter(c => c.t !== 'Transferencia' && c.u >= desde).sort((a, b) => b.n - a.n).slice(0, 14);
+  return combos().filter(c => c.t !== 'Transferencia' && !c.dev && c.u >= desde).sort((a, b) => b.n - a.n).slice(0, 14);
 }
 function pintarAtajos() {
   const a = atajos();
@@ -340,7 +341,9 @@ function pintarEditor() {
   const cs = cuentas().includes(E.cuenta) || !E.cuenta ? cuentas() : [...cuentas(), E.cuenta];
   chips($('e-cuentas'), cs, E.cuenta, v => { E.cuenta = v; pintarEditor(); });
   chips($('e-destinos'), cuentas().filter(c => c !== E.cuenta), E.cuenta_destino, v => { E.cuenta_destino = v; pintarEditor(); });
-  $('e-cuenta-lbl').textContent = tr ? 'De qué cuenta sale' : E.tipo === 'Ingreso' ? 'A qué cuenta entró' : 'Con qué pagaste';
+  $('e-cuenta-lbl').textContent = tr ? 'De qué cuenta sale' : E.tipo === 'Ingreso' ? 'A qué cuenta entró' : E.devolucion ? 'A qué cuenta te llegó' : 'Con qué pagaste';
+  $('e-dev-wrap').classList.toggle('hidden', E.tipo !== 'Gasto');
+  $('e-dev').classList.toggle('on', !!E.devolucion);
   $('e-destino-wrap').classList.toggle('hidden', !tr);
   $('e-clasif').classList.toggle('hidden', tr);
   listas();
@@ -366,9 +369,10 @@ function listas() {
   leerEditor(); pintarEditor();
 }));
 $('e-cuentas').addEventListener('click', () => { E.cuentaElegida = true; });
+$('e-dev').onclick = () => { leerEditor(); E.devolucion = !E.devolucion; pintarEditor(); };
 $('e-tipo').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
-  leerEditor(); const antes = E.tipo; E.tipo = b.dataset.t;
+  leerEditor(); const antes = E.tipo; E.tipo = b.dataset.t; if (E.tipo !== 'Gasto') E.devolucion = false;
   if (E.tipo === 'Transferencia') { E.categoria = E.razon = 'Transferencia'; E.donde = E.donde2 = ''; }
   else if (antes === 'Transferencia') { E.categoria = E.razon = ''; E.cuenta_destino = ''; }
   for (const k of ['categoria', 'razon', 'donde', 'donde2']) $('e-' + k).value = E[k];
