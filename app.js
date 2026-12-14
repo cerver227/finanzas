@@ -117,24 +117,45 @@ function mejorCombo(m) {
   return combos().filter(c => !c.dev === !m.devolucion && pares.every(([k, v]) => norm(c[k]) === norm(v))).sort((a, b) => b.n - a.n)[0] || null;
 }
 
-// Ejemplos para la IA: lo más parecido a lo que contaste + lo más usado
+// Palabras que importan de lo que contaste (sin "que", "con", "el"…)
+const VACIAS = new Set('que con por para los las del una uno unos unas como pero mas muy hoy ayer dia fue fui era eso esto esta este estos estas ese esa algo todo toda todos mismo misma creo dicho mejor habia habian pague gaste compre anote ultima ultimo vez mil lucas peso pesos compra compras compre comprado comprar gasto gastos gastado pago pagado tarjeta mercado credito debito efectivo cuenta'.split(' '));
+const palabras = t => unicos(norm(t).split(/[^a-z0-9ñ]+/).filter(w => w.length >= 3 && !VACIAS.has(w)));
+// "cables" encaja con "Cable", "tele" con "televisión": misma raíz (5 letras, o la palabra entera si es más corta)
+function coinciden(pal, campos) {
+  const ws = norm(campos).split(/[^a-z0-9ñ]+/).filter(x => x.length >= 3);
+  const raiz = w => w.slice(0, Math.min(5, w.length));
+  return pal.filter(w => ws.some(x => raiz(x) === raiz(w) && (x.length >= 4 || x === w))).length;
+}
+// Ejemplos para la IA: lo más parecido a lo que contaste + lo más usado + las últimas filas
 function contextoIA(texto) {
-  const pal = unicos(norm(texto).split(/[^a-z0-9ñ]+/).filter(w => w.length >= 3));
-  const puntos = c => {
-    const campos = norm([c.c, c.r, c.d, c.d2, c.cta].join(' '));
-    let p = 0;
-    for (const w of pal) if (campos.includes(w) || campos.split(/\s+/).some(x => x.length >= 4 && w.startsWith(x.slice(0, 4)))) p += 3;
-    return p + Math.log(1 + c.n) / 3;
-  };
+  const pal = palabras(texto);
   const cs = combos();
+  // Una palabra que aparece en pocas combinaciones ("cables") pesa más que una que está en muchas
+  const peso = Object.fromEntries(pal.map(w => {
+    const df = cs.filter(c => coinciden([w], [c.c, c.r, c.d, c.d2].join(' '))).length;
+    return [w, df <= 5 ? 6 : df <= 20 ? 4 : 2];
+  }));
+  const puntos = c => pal.reduce((p, w) => p + (coinciden([w], [c.c, c.r, c.d, c.d2].join(' ')) ? peso[w] : 0), 0) + Math.log(1 + c.n) / 3;
   const parecidos = cs.map(c => [puntos(c), c]).filter(x => x[0] >= 3).sort((a, b) => b[0] - a[0]).slice(0, 30).map(x => x[1]);
   const usados = [...cs].sort((a, b) => b.n - a.n).slice(0, 25);
   const ej = unicos([...parecidos, ...usados]);
   const porCat = {};
   for (const c of cs) { if (c.t === 'Transferencia' || c.dev) continue; (porCat[c.c] ||= new Set()).add(c.r); }
   const cats = Object.entries(porCat).slice(0, 60).map(([c, rs]) => `${c}: ${[...rs].slice(0, 10).join(', ')}`).join('\n');
-  return `CUENTAS conocidas: ${cuentas().join(', ')}\nLOCALIDADES: ${(L.cat?.localidades || []).join(', ')}\n\nCATEGORÍAS y sus razones:\n${cats}\n\nEJEMPLOS de cómo anota (tipo | categoria | razon | donde | donde2 | localidad | cuenta | veces; "devolución" = le devolvieron plata de ese gasto):\n` +
-    ej.map(c => [c.t, c.c, c.r, c.d, c.d2, c.l, c.cta, c.n].join(' | ') + (c.dev ? ' | devolución' : '')).join('\n');
+  // Últimas filas (Excel + lo cargado en la app que todavía no está en el Excel), la más nueva primero:
+  // sirven para "lo mismo que la última vez" o "lo anoté como…"
+  const app = todos().filter(m => m.tipo !== 'Transferencia' && m.estado !== 'pasado')
+    .map(m => ({ f: m.fecha, t: m.tipo, c: m.categoria, r: m.razon, d: m.donde, d2: m.donde2, cta: m.cuenta, dev: m.devolucion }));
+  const excel = (L.cat?.recientes || []).filter(x => x.t !== 'Transferencia').map((x, i) => ({ ...x, i, dev: x.t === 'Gasto' && x.ars < 0 }));
+  const filas = [...app, ...excel].sort((a, b) => b.f.localeCompare(a.f) || (b.i ?? 1e9) - (a.i ?? 1e9));
+  const ultimas = unicos([...filas.filter(x => coinciden(pal, [x.c, x.r, x.d, x.d2].join(' '))).slice(0, 12), ...filas.slice(0, 15)])
+    .sort((a, b) => b.f.localeCompare(a.f) || (b.i ?? 1e9) - (a.i ?? 1e9));
+  return `CUENTAS conocidas: ${cuentas().join(', ')}\nLOCALIDADES: ${(L.cat?.localidades || []).join(', ')}\n\n` +
+    `ÚLTIMAS FILAS que anotó (la más nueva primero: fecha | tipo | categoria | razon | donde | donde2 | cuenta):\n` +
+    ultimas.map(x => [x.f, x.t, x.c, x.r, x.d, x.d2, x.cta].join(' | ') + (x.dev ? ' | devolución' : '')).join('\n') +
+    `\n\nEJEMPLOS de cómo anota (tipo | categoria | razon | donde | donde2 | localidad | cuenta | veces | última vez; "devolución" = le devolvieron plata de ese gasto):\n` +
+    ej.map(c => [c.t, c.c, c.r, c.d, c.d2, c.l, c.cta, c.n, c.u].join(' | ') + (c.dev ? ' | devolución' : '')).join('\n') +
+    `\n\nCATEGORÍAS y sus razones:\n${cats}`;
 }
 
 /* ================= Cargar con IA ================= */
@@ -340,15 +361,15 @@ function alternativas(m) {
   // Solo si la IA dudó de QUÉ fue (no del monto ni de la cuenta) o armó una combinación que nunca usaste
   const dudaDeQue = (m.dudas || '').split(/\s*[;·]\s*/).some(d => d && !/monto|cuenta|pag[oó]|lleg/i.test(d));
   if (m.tipo === 'Transferencia' || !(dudaDeQue || vecesDe(m) === 0)) return [];
-  const pal = unicos(norm([m.dictado, m.categoria, m.razon, m.donde, m.donde2].join(' ')).split(/[^a-z0-9ñ]+/).filter(w => w.length >= 3));
+  const pal = palabras(m.dictado || [m.categoria, m.razon, m.donde, m.donde2].join(' '));
   const k = claveMov(m);
+  const hace = u => (Date.now() - new Date(u || '2000-01-01')) / 864e5;
   return grupos(c => !c.dev === !m.devolucion && c.t === m.tipo)
     .filter(g => claveCombo(g) !== k)
     .map(g => {
-      const campos = norm([g.c, g.r, g.d, g.d2].join(' '));
-      let p = norm(g.c) === norm(m.categoria) ? 4 : 0;
-      for (const w of pal) if (campos.includes(w)) p += 2;
-      return [p + Math.log(1 + g.n) / 4, p, g];
+      const w = coinciden(pal, [g.c, g.r, g.d, g.d2].join(' '));
+      const p = w ? 2 * w + (norm(g.c) === norm(m.categoria) ? 1 : 0) : 0;
+      return [p + Math.log(1 + g.n) / 4 + (hace(g.u) < 60 ? 1 : 0), p, g];
     }).filter(x => x[1] >= 2).sort((a, b) => b[0] - a[0]).slice(0, 3).map(x => x[2]);
 }
 function usarAlternativa(i, a) {

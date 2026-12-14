@@ -53,12 +53,14 @@ Reglas:
 - monto: número positivo (0 si no lo dijo), sin signo, en la moneda que dijo. "24 lucas" o "24 mil" = 24000; "una luca" = 1000; "dos palos" = 2000000. moneda: "ARS" salvo que diga dólares ("USD").
 - devolucion: DEVOLUCIONES DE GASTOS. Cuando alguien le pasa/devuelve plata por algo que él pagó ("me pasaron", "me devolvieron", "me transfirieron su parte", "me pagaron lo de la cena"), NO es un Ingreso: es una fila tipo "Gasto" con devolucion=true y EXACTAMENTE la misma categoria, razon, donde, donde2 y localidad que el gasto al que corresponde (en la planilla va como la misma fila en negativo). Si en el mismo relato está el gasto, copiá sus valores; si no, usá la combinación de los ejemplos marcados "devolución" o la del gasto que describe. La cuenta es a dónde le llegó la plata, no con qué pagó él: si no lo dice, usá la cuenta más usada en los ejemplos marcados "devolución" (casi siempre MP) y mencionalo en "dudas". En todo lo demás devolucion=false.
 - fecha: AAAA-MM-DD. Usá la fecha de hoy que te paso para resolver "ayer", "el sábado", etc. Si no dice, la de hoy.
+- SI SE REFIERE A ALGO QUE YA ANOTÓ ("lo mismo que la última vez", "como el otro día", "mi última compra de…", "lo anoté como…"): buscá en ÚLTIMAS FILAS (y si no está, en EJEMPLOS, mirando "última vez") la fila MÁS NUEVA que coincida con lo que describe y copiá su categoria, razon, donde y donde2 TAL CUAL. Si él dice cómo lo anotó ("lo anoté como cables"), eso manda: buscá esa palabra en esos campos. Lo que dice ahora (monto, cuenta, fecha) reemplaza a lo de esa fila.
+- NUNCA mezcles campos de combinaciones distintas (ej. categoria de una y razon de otra) ni inventes donde/donde2 si hay un ejemplo o una fila que encaja: copiá la combinación completa. Entre dos que encajan igual, preferí la usada más recientemente.
 - categoria, razon, donde, donde2, localidad: COPIÁ la forma de escribir de los EJEMPLOS y de las listas que te paso (mismas mayúsculas, mismas palabras, mismas abreviaturas). Si un ejemplo encaja con lo que contó, usá esa misma combinación completa. Solo inventá un valor nuevo si nada de lo conocido encaja, y en ese caso avisalo en "dudas".
 - cuenta: tiene que ser una de las CUENTAS conocidas, escrita igual. Interpretá: "mercado pago"/"MP" = la de Mercado Pago; "la visa"/"tarjeta de crédito"/"la tarjeta" = la de crédito; "la tarjeta de mercado pago"/"mercado crédito" = la de Mercado Crédito; "efectivo"/"cash"/"billetes" = Efectivo. Si no dice con qué pagó, usá la cuenta más usada para esa combinación en los ejemplos y mencionalo en "dudas".
 - cuenta_destino: solo en Transferencia (la cuenta que recibe; "cuenta" es la que manda). En Gasto e Ingreso, "".
 - En Transferencia: categoria y razon "Transferencia", donde y donde2 "".
 - localidad: la primera de LOCALIDADES (donde vive) salvo que diga que estaba en otro lado. Usarla por defecto es lo normal: NUNCA lo menciones en "dudas".
-- nota: algo corto que quiera recordar y no entra en otros campos. "" si no hay.
+- nota: si contó detalles que sirven para saber qué fue exactamente y no entran en los otros campos (qué compró, para qué o para quién, con quién, por qué), resumilos en pocas palabras (máximo 10), en su tono. No repitas lo que ya dicen categoria, razon, donde, cuenta o monto, ni cosas como "lo mismo que la última vez". "" si no agregó nada.
 - dudas: en pocas palabras, lo que supusiste o no quedó claro (ej. "no dijo con qué pagó: puse MP"). "" si está todo claro.
 - Campos de texto que no correspondan: "" (string vacío).`;
 
@@ -95,7 +97,7 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const texto = String(body.texto || '').trim().slice(0, 4000);
     const hoy = /^\d{4}-\d{2}-\d{2}$/.test(String(body.hoy)) ? String(body.hoy) : new Date().toISOString().slice(0, 10);
-    const contexto = String(body.contexto || '').slice(0, 14000);
+    const contexto = String(body.contexto || '').slice(0, 20000);
     if (!texto) return json({ error: 'Escribí o dictá qué gastaste.' }, 400);
 
     const uso = await quedanUsos(req);
