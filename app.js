@@ -617,7 +617,60 @@ function pintarEstadoPC() {
   const { txt, mal } = estadoPC();
   for (const id of ['pc-estado', 'pc-estado-2']) { const el = $(id); if (!el) continue; el.textContent = txt; el.classList.toggle('hidden', !txt); el.classList.toggle('mal', mal); }
 }
-function pintarTodo() { pintarAtajos(); pintarLista(); pintarCola(); pintarTabla(); pintarEstadoPC(); }
+/* ================= Resumen del mes ================= */
+// Dólar para pasar a pesos lo cargado en USD que todavía no está en el Excel: el de la última fila con los dos
+function tcReciente() {
+  const x = (L.cat?.recientes || []).filter(r => r.ars && r.usd).sort((a, b) => b.f.localeCompare(a.f))[0];
+  return x ? Math.abs(x.ars / x.usd) : 0;
+}
+function pintarResumen() {
+  const hoy = hoyISO(), mes = hoy.slice(0, 7), dia = +hoy.slice(8, 10);
+  const [y, m] = mes.split('-').map(Number), diasMes = new Date(y, m, 0).getDate();
+  const tc = tcReciente();
+  // Mismas filas que la tabla (Excel + lo pendiente), solo gastos de este mes, en pesos con el signo del Excel
+  const gs = filasTabla().filter(x => x.t === 'Gasto' && x.f.slice(0, 7) === mes)
+    .map(x => ({ ...x, v: x.ars ?? (x.usd != null && tc ? x.usd * tc : 0) }));
+  const total = gs.reduce((a, x) => a + x.v, 0);
+  const gastado = gs.filter(x => x.v > 0).reduce((a, x) => a + x.v, 0), devuelto = -gs.filter(x => x.v < 0).reduce((a, x) => a + x.v, 0);
+  $('r-titulo').textContent = 'Resumen de ' + new Date(y, m - 1, 1).toLocaleDateString('es-AR', { month: 'long' });
+  $('r-total').textContent = money(total);
+  $('r-desglose').textContent = devuelto ? `Gastaste ${money(gastado)} · te devolvieron −${money(devuelto)}` : '';
+  $('r-desglose').classList.toggle('hidden', !devuelto);
+  // Meses anteriores: cuánto llevabas a esta altura y cómo terminaron
+  // (lo que carga Claude va aparte: llega recién cuando se actualiza el Excel)
+  const prev = Object.entries(L.cat?.diario || {}).filter(([, d]) => d && d.dias).sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([k, d]) => { const mano = d.dias.reduce((a, v) => a + v, 0);
+      return { k, mano, claude: d.claude || 0, fin: mano + (d.claude || 0), aHoy: d.dias.slice(0, Math.min(dia, d.dias.length)).reduce((a, v) => a + v, 0) }; })
+    .filter(p => p.fin > 0);
+  const totClaude = gs.filter(x => x.q === 'claude').reduce((a, x) => a + x.v, 0), totMano = total - totClaude;
+  const nombre = k => new Date(+k.slice(0, 4), +k.slice(5, 7) - 1, 1).toLocaleDateString('es-AR', { month: 'long' });
+  let sub = `${gs.filter(x => x.v > 0).length} gastos · ${money(total / dia)} por día`;
+  if (prev[0]?.aHoy > 0) { const p = Math.round((totMano - prev[0].aHoy) / prev[0].aHoy * 100); sub += ` · ${p >= 0 ? '+' : ''}${p}% vs. ${nombre(prev[0].k)} a esta altura`; }
+  $('r-sub').textContent = sub;
+  // Proyección: lo que llevás × cómo crecieron los meses anteriores desde este día hasta el final.
+  // Así cuenta que hay gastos fijos que caen a principio o a fin de mes. Sin historial, lineal.
+  const ratios = prev.filter(p => p.aHoy > 0).map(p => p.fin / p.aHoy).sort((a, b) => a - b);
+  const med = ratios.length ? ratios[Math.floor((ratios.length - 1) / 2)] : 0;
+  const cl = prev.map(p => p.claude).sort((a, b) => a - b), clTipico = cl.length ? cl[Math.floor((cl.length - 1) / 2)] : 0;
+  const clProy = Math.max(totClaude, clTipico);
+  const proy = (dia >= diasMes ? totMano : totMano * (med || diasMes / dia)) + clProy;
+  $('r-proy').textContent = money(Math.max(proy, total));
+  $('r-proy-sub').textContent = (dia >= diasMes ? 'Último día del mes.' : ratios.length
+    ? `Según cómo venís y cómo terminaron ${ratios.length === 1 ? 'el mes anterior' : `los últimos ${ratios.length} meses`} desde el día ${dia}.`
+    : `Si seguís gastando ${money(total / dia)} por día.`) +
+    (clProy > totClaude ? ` Suma ${money(clProy - totClaude)} de lo automático que carga Claude (lo de un mes típico).` : '') +
+    (prev.length ? ' ' + prev.slice(0, 3).map(p => `${cap(nombre(p.k))}: ${money(p.fin)}`).join(' · ') : '');
+  // Por categoría (neto)
+  const porCat = {};
+  for (const x of gs) porCat[x.c || 'Otros'] = (porCat[x.c || 'Otros'] || 0) + x.v;
+  const arr = Object.entries(porCat).filter(([, v]) => Math.abs(v) >= 0.5).sort((a, b) => b[1] - a[1]);
+  const pos = arr.reduce((a, [, v]) => a + Math.max(0, v), 0), max = Math.max(0, ...arr.map(([, v]) => v));
+  $('r-cats').innerHTML = arr.length ? arr.map(([k, v]) => `<div class="bar"><div class="top"><span>${esc(k)}</span>
+    <span style="white-space:nowrap" class="${v < 0 ? 'pos' : ''}">${v < 0 ? '−' + money(-v) : money(v)}${v > 0 && pos ? ` <span class="muted small">${Math.round(v / pos * 100)}%</span>` : ''}</span></div>
+    <div class="track"><div class="fill" style="width:${v > 0 && max ? (v / max * 100).toFixed(1) : 0}%"></div></div></div>`).join('')
+    : '<div class="muted">Todavía no hay gastos este mes.</div>';
+}
+function pintarTodo() { pintarAtajos(); pintarLista(); pintarCola(); pintarTabla(); pintarEstadoPC(); pintarResumen(); }
 
 /* ================= Navegación y login ================= */
 document.querySelector('nav').onclick = e => {

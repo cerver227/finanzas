@@ -110,3 +110,12 @@ nav button.on{color:var(--accent);font-weight:600}
 @media (prefers-color-scheme:dark){#tabla tr.pend td{background:#2a2117}}
 .pc-estado{font-size:13px;color:var(--muted);margin:8px 2px}
 .pc-estado.mal{color:var(--warn)}
+
+/* Resumen del mes */
+.stat{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.stat b{font-size:24px;white-space:nowrap}
+.bar{margin:10px 0}
+.bar .top{display:flex;justify-content:space-between;gap:8px;font-size:15px}
+.bar .track{height:8px;background:var(--chip);border-radius:99px;margin-top:5px;overflow:hidden}
+.bar .fill{height:100%;background:var(--accent);border-radius:99px}
+.pos{color:var(--income)}

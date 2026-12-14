@@ -221,6 +221,36 @@ def recientes(filas, hoy):
     return out
 
 
+def gasto_diario(filas, hoy, meses=3):
+    """Gasto neto (ARS) de cada día de los meses anteriores: sirve para proyectar cómo termina el mes.
+    Solo tipo Gasto (las devoluciones restan). Sin ingresos ni transferencias.
+    Lo que carga Claude (suscripciones, peajes…) va aparte, como total del mes: entra recién cuando se actualiza el Excel."""
+    out = {}
+    y, m = hoy.year, hoy.month
+    claves = []
+    for _ in range(meses):
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+        claves.append('%04d-%02d' % (y, m))
+    for k in claves:
+        yy, mm = map(int, k.split('-'))
+        dias = ((dt.date(yy + (mm == 12), mm % 12 + 1, 1)) - dt.date(yy, mm, 1)).days
+        out[k] = [0.0] * dias
+    claude = dict.fromkeys(out, 0.0)
+    for r in filas:
+        f = r[0].date() if isinstance(r[0], dt.datetime) else None
+        if not f or (str(r[2] or '').strip() != 'Gasto'):
+            continue
+        k = '%04d-%02d' % (f.year, f.month)
+        if k in out and isinstance(r[8], (int, float)):
+            if len(r) > 33 and str(r[33] or '').startswith('Claude'):
+                claude[k] += r[8]
+            else:
+                out[k][f.day - 1] += r[8]
+    return {k: {'dias': [round(v, 2) for v in vs], 'claude': round(claude[k], 2)} for k, vs in out.items()}
+
+
 def subir_catalogo(path=None):
     """path: leer otra copia del Excel (sirve para leerlo aunque esté abierto)."""
     wb = leer_libro(path or XLSM)
@@ -267,6 +297,7 @@ def subir_catalogo(path=None):
         'combos': [dict(t=k[0], c=k[1], r=k[2], d=k[3], d2=k[4], l=k[5], cta=k[6], dev=k[7], auto=int(not k[7] and es_automatico(autos, k[0], k[1], k[2], k[3], k[4])), n=v['n'], u=v['u'], m=v.get('m'), mon=v.get('mon', 'ARS')) for k, v in lista],
         'automaticos': [a['que'] for a in autos],
         'recientes': recientes(filas, hoy),
+        'diario': gasto_diario(filas, hoy),
     }
     if PROBAR:
         print('Catálogo (prueba): %d combinaciones, %d cuentas. No se subió.' % (len(datos['combos']), len(datos['cuentas'])))

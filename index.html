@@ -77,11 +77,29 @@
   <div class="pending hidden" id="cola-aviso"></div>
   <div id="lista"></div>
 </section>
+
+<!-- ============ RESUMEN ============ -->
+<section id="v-resumen" class="hidden">
+  <h1 id="r-titulo">Resumen</h1>
+  <div class="card">
+    <div class="stat"><span class="muted">Gastado en el mes</span><b id="r-total"></b></div>
+    <div class="small muted" id="r-desglose" style="margin-top:4px"></div>
+    <div class="small muted" id="r-sub" style="margin-top:6px"></div>
+  </div>
+  <div class="card" style="margin-top:12px">
+    <div class="stat"><span class="muted">Proyección a fin de mes</span><b id="r-proy"></b></div>
+    <div class="small muted" id="r-proy-sub" style="margin-top:6px"></div>
+  </div>
+  <h2>Por categoría</h2>
+  <div class="card" id="r-cats"></div>
+  <p class="small muted">Solo gastos (lo que te devolvieron resta). Sin ingresos ni transferencias. Incluye lo ⏳ que falta pasar al Excel. Lo automático que carga Claude aparece cuando se actualiza el Excel.</p>
+</section>
 </main>
 
 <nav>
   <button data-v="cargar" class="on"><span class="i">＋</span>Cargar</button>
   <button data-v="lista"><span class="i">☰</span>Cargados <b class="badge hidden" id="badge"></b></button>
+  <button data-v="resumen"><span class="i">◔</span>Resumen</button>
   <button id="salir-btn"><span class="i">⎋</span>Salir</button>
 </nav>
 
