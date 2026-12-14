@@ -30,8 +30,12 @@ const FILA = {
     nota: S,
     devolucion: { type: 'boolean' },
     dudas: S,
+    opciones: {
+      type: 'array',
+      items: { type: 'object', properties: { categoria: S, razon: S, donde: S, donde2: S }, required: ['categoria', 'razon', 'donde', 'donde2'], additionalProperties: false },
+    },
   },
-  required: ['tipo', 'fecha', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'devolucion', 'dudas'],
+  required: ['tipo', 'fecha', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'devolucion', 'dudas', 'opciones'],
   additionalProperties: false,
 };
 const SCHEMA = {
@@ -44,7 +48,7 @@ const SISTEMA = `Sos el asistente de la planilla de finanzas personales de una p
 
 El texto viene de un DICTADO del celular: puede tener palabras mal transcriptas, cortadas o que suenan parecido. Interpretá por cómo suena y por el contexto.
 
-Cada fila tiene: tipo, fecha, categoria, razon, donde, donde2, localidad, monto, moneda, cuenta, cuenta_destino, nota, devolucion, dudas.
+Cada fila tiene: tipo, fecha, categoria, razon, donde, donde2, localidad, monto, moneda, cuenta, cuenta_destino, nota, devolucion, dudas, opciones.
 
 Reglas:
 - Una fila por cada gasto, ingreso o transferencia que mencione. Si en una frase cuenta varias cosas, devolvé varias filas.
@@ -62,6 +66,8 @@ Reglas:
 - localidad: la primera de LOCALIDADES (donde vive) salvo que diga que estaba en otro lado. Usarla por defecto es lo normal: NUNCA lo menciones en "dudas".
 - nota: si contó detalles que sirven para saber qué fue exactamente y no entran en los otros campos (qué compró, para qué o para quién, con quién, por qué), resumilos en pocas palabras (máximo 10), en su tono. No repitas lo que ya dicen categoria, razon, donde, cuenta o monto, ni cosas como "lo mismo que la última vez". "" si no agregó nada.
 - dudas: en pocas palabras, lo que supusiste o no quedó claro (ej. "no dijo con qué pagó: puse MP"). "" si está todo claro.
+- CUANDO NO HAY UNA COMBINACIÓN QUE ENCAJE JUSTO: en la fila poné la combinación CONOCIDA (de los ejemplos o de las últimas filas) más usada que tenga sentido para lo que contó. Solo si ninguna conocida tiene sentido, armá una nueva siguiendo su estilo (categorías y razones de las listas, mismas mayúsculas) y avisalo en "dudas".
+- opciones: hasta 3 OTRAS combinaciones (categoria, razon, donde, donde2) que también podrían ser, la más probable primero: primero conocidas que encajen, y si no alcanzan, inventadas en su estilo. Si la fila copia una combinación conocida que encaja claramente, o es una Transferencia, opciones = [].
 - Campos de texto que no correspondan: "" (string vacío).`;
 
 async function usuarioValido(req: Request): Promise<boolean> {

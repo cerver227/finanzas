@@ -254,6 +254,7 @@ function completar(f) {
     nota: f.nota || '', dictado: f.dictado || '',
     dudas: (f.dudas || '').split(/\s*[;·]\s*/).filter(d => !(/localidad/i.test(d) && norm(f.localidad || '') === norm(localidadDef()))).join('; '),
     devolucion: f.tipo === 'Gasto' && (f.devolucion === true || f.devolucion === 'true'),
+    opciones: (Array.isArray(f.opciones) ? f.opciones : []).filter(o => o && o.categoria).slice(0, 3),
   };
   if (m.tipo === 'Transferencia') { m.categoria = m.razon = 'Transferencia'; m.donde = m.donde2 = ''; }
   else m.cuenta_destino = '';
@@ -288,7 +289,7 @@ function itemHTML(m, { quien = 'rev', idx = 0 } = {}) {
 }
 function altsHTML(m, idx) {
   const al = alternativas(m); if (!al.length) return '';
-  return `<div class="alts"><span>¿O era…?</span>${al.map((g, a) => `<button class="chip small" data-alt="${idx}:${a}">${esc([g.c, g.r !== g.c ? g.r : '', g.d2 && g.d2 !== g.c ? g.d2 : g.d !== g.c ? g.d : ''].filter(Boolean).join(' · '))} <small>×${g.n}</small></button>`).join('')}</div>`;
+  return `<div class="alts"><span>¿O era…?</span>${al.map((g, a) => `<button class="chip small" data-alt="${idx}:${a}">${esc([g.c, g.r !== g.c ? g.r : '', g.d2 && g.d2 !== g.c ? g.d2 : g.d !== g.c ? g.d : ''].filter(Boolean).join(' · '))} <small>${g.n ? '×' + g.n : 'nueva'}</small></button>`).join('')}</div>`;
 }
 function fechaCorta(iso) {
   if (iso === hoyISO()) return 'hoy';
@@ -356,26 +357,39 @@ function vecesDe(m) {
   return combos().filter(c => !c.dev === !m.devolucion && claveCombo(c) === k).reduce((s, c) => s + c.n, 0);
 }
 function grupoDe(m) { const k = claveMov(m); return grupos(c => !c.dev === !m.devolucion).find(g => claveCombo(g) === k) || null; }
-// Hasta 3 combinaciones parecidas para cuando la IA dudó o inventó algo
+// Hasta 3 opciones para cuando la IA dudó o inventó algo:
+// primero las que propuso la IA (las conocidas con su ×n, las inventadas como "nueva"), después las parecidas de tu historial
 function alternativas(m) {
-  // Solo si la IA dudó de QUÉ fue (no del monto ni de la cuenta) o armó una combinación que nunca usaste
-  const dudaDeQue = (m.dudas || '').split(/\s*[;·]\s*/).some(d => d && !/monto|cuenta|pag[oó]|lleg/i.test(d));
-  if (m.tipo === 'Transferencia' || !(dudaDeQue || vecesDe(m) === 0)) return [];
-  const pal = palabras(m.dictado || [m.categoria, m.razon, m.donde, m.donde2].join(' '));
+  if (m.tipo === 'Transferencia') return [];
   const k = claveMov(m);
-  const hace = u => (Date.now() - new Date(u || '2000-01-01')) / 864e5;
-  return grupos(c => !c.dev === !m.devolucion && c.t === m.tipo)
-    .filter(g => claveCombo(g) !== k)
-    .map(g => {
+  const todas = grupos(c => !c.dev === !m.devolucion && c.t === m.tipo);
+  const deIA = (m.opciones || []).map(o => {
+    const kk = [m.tipo, o.categoria, o.razon, o.donde, o.donde2].map(norm).join('|');
+    return todas.find(g => claveCombo(g) === kk) || { t: m.tipo, c: o.categoria, r: o.razon, d: o.donde, d2: o.donde2, n: 0 };
+  });
+  // Las de tu historial, solo si la IA dudó de QUÉ fue (no del monto ni de la cuenta) o armó una combinación que nunca usaste
+  const dudaDeQue = (m.dudas || '').split(/\s*[;·]\s*/).some(d => d && !/monto|cuenta|pag[oó]|lleg/i.test(d));
+  let parecidas = [];
+  if (dudaDeQue || vecesDe(m) === 0) {
+    const pal = palabras(m.dictado || [m.categoria, m.razon, m.donde, m.donde2].join(' '));
+    const hace = u => (Date.now() - new Date(u || '2000-01-01')) / 864e5;
+    parecidas = todas.map(g => {
       const w = coinciden(pal, [g.c, g.r, g.d, g.d2].join(' '));
       const p = w ? 2 * w + (norm(g.c) === norm(m.categoria) ? 1 : 0) : 0;
       return [p + Math.log(1 + g.n) / 4 + (hace(g.u) < 60 ? 1 : 0), p, g];
-    }).filter(x => x[1] >= 2).sort((a, b) => b[0] - a[0]).slice(0, 3).map(x => x[2]);
+    }).filter(x => x[1] >= 2).sort((a, b) => b[0] - a[0]).map(x => x[2]);
+  }
+  const vistas = new Set([k]);
+  return [...deIA, ...parecidas].filter(g => { const kk = claveCombo(g); if (vistas.has(kk)) return false; vistas.add(kk); return true; }).slice(0, 3);
 }
 function usarAlternativa(i, a) {
   const m = REV[i]; const g = alternativas(m)[a]; if (!g) return;
+  // Lo que estaba pasa a ser una opción, para poder volver
+  const antes = { categoria: m.categoria, razon: m.razon, donde: m.donde, donde2: m.donde2 };
+  const otras = (m.opciones || []).filter(o => [o.categoria, o.razon, o.donde, o.donde2].map(norm).join('|') !== [g.c, g.r, g.d, g.d2].map(norm).join('|'));
   REV[i] = completar({ ...m, categoria: g.c, razon: g.r, donde: g.d, donde2: g.d2, localidad: g.l || m.localidad,
-    cuenta: m.cuenta || g.cta, monto: m.monto || g.m, moneda: m.monto ? m.moneda : (g.mon || m.moneda), dudas: '' });
+    cuenta: m.cuenta || g.cta, monto: m.monto || g.m, moneda: m.monto ? m.moneda : (g.mon || m.moneda), dudas: '',
+    opciones: [antes, ...otras] });
   pintarRevision();
 }
 // Sin monto: pone el de la última vez de ese gasto (y la cuenta, si faltaba)
