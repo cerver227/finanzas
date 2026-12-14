@@ -127,6 +127,8 @@ function coinciden(pal, campos) {
   return pal.filter(w => ws.some(x => raiz(x) === raiz(w) && (x.length >= 4 || x === w))).length;
 }
 // Ejemplos para la IA: lo más parecido a lo que contaste + lo más usado + las últimas filas
+// Los ingresos del Excel no se muestran, salvo los que cargaste desde la app
+const recientesVisibles = () => (L.cat?.recientes || []).filter(x => x.t !== 'Ingreso' || x.q === 'app');
 function contextoIA(texto) {
   const pal = palabras(texto);
   const cs = combos();
@@ -146,7 +148,7 @@ function contextoIA(texto) {
   // sirven para "lo mismo que la última vez" o "lo anoté como…"
   const app = todos().filter(m => m.tipo !== 'Transferencia' && m.estado !== 'pasado')
     .map(m => ({ f: m.fecha, t: m.tipo, c: m.categoria, r: m.razon, d: m.donde, d2: m.donde2, cta: m.cuenta, dev: m.devolucion }));
-  const excel = (L.cat?.recientes || []).filter(x => x.t !== 'Transferencia').map((x, i) => ({ ...x, i, dev: x.t === 'Gasto' && x.ars < 0 }));
+  const excel = recientesVisibles().filter(x => x.t !== 'Transferencia').map((x, i) => ({ ...x, i, dev: x.t === 'Gasto' && x.ars < 0 }));
   const filas = [...app, ...excel].sort((a, b) => b.f.localeCompare(a.f) || (b.i ?? 1e9) - (a.i ?? 1e9));
   const ultimas = unicos([...filas.filter(x => coinciden(pal, [x.c, x.r, x.d, x.d2].join(' '))).slice(0, 12), ...filas.slice(0, 15)])
     .sort((a, b) => b.f.localeCompare(a.f) || (b.i ?? 1e9) - (a.i ?? 1e9));
@@ -521,7 +523,7 @@ function pintarLista() {
   const foto = L.cat?.actualizado || '';
   const app = todos().filter(m => m.estado !== 'pasado' || !L.cat?.recientes || (m.pasado_el || '') > foto)
     .map(m => ({ fecha: m.fecha, html: itemHTML(m, { quien: 'lista' }), orden: 1 }));
-  const excel = (L.cat?.recientes || []).map((x, i) => ({ fecha: x.f, html: filaExcelHTML(x), orden: 2, i }));
+  const excel = recientesVisibles().map((x, i) => ({ fecha: x.f, html: filaExcelHTML(x), orden: 2, i }));
   const ms = [...app, ...excel].sort((a, b) => b.fecha.localeCompare(a.fecha) || a.orden - b.orden || (b.i ?? 0) - (a.i ?? 0));
   $('lista-info').textContent = L.cat?.recientes
     ? `Lo del Excel está al ${new Date(foto).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}.`
@@ -575,7 +577,7 @@ function filasTabla() {
     return [{ ...base, ...v(m.tipo === 'Ingreso' || m.devolucion ? -m.monto : m.monto), cta: m.cuenta }];
   });
   // El Excel viene en el orden de la planilla: lo último anotado de cada día, último
-  const excel = (L.cat?.recientes || []).map((x, i) => ({ ...x, i }));
+  const excel = recientesVisibles().map((x, i) => ({ ...x, i }));
   return [...app, ...excel].sort((a, b) => b.f.localeCompare(a.f) || (a.q === 'pend' ? -1 : b.q === 'pend' ? 1 : b.i - a.i));
 }
 function pintarTabla() {

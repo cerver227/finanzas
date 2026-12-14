@@ -23,13 +23,13 @@ a{color:var(--accent)} .muted{color:var(--muted)}
 <ul>
   <li>De tu cuenta de Google: solo lo necesario para identificarte.</li>
   <li>Los movimientos que cargás (fecha, tipo, categoría, razón, dónde, localidad, monto, cuenta, nota y el texto que dictaste) quedan en una base de datos de Supabase hasta que tu computadora los pasa a tu planilla. Después se borran de la nube a los 7 días.</li>
-  <li>Un catálogo de cómo anotás (combinaciones de categorías, razones, lugares y cuentas, con solo el monto de la última vez de cada una para los atajos), para que la IA escriba igual que vos. A la IA no se le mandan montos.</li>
-  <li>Las filas de Finanzas.xlsm del último mes y medio (fecha, categorías, cuenta y monto), para que veas en la app qué ya está cargado. Se reemplazan cada vez que sincronizás.</li>
+  <li>Un catálogo de cómo anotás (combinaciones de categorías, razones, lugares y cuentas, con solo el monto de la última vez de cada gasto para los atajos; de los ingresos no se sube el monto), para que la IA escriba igual que vos. A la IA no se le mandan montos.</li>
+  <li>Las filas de Finanzas.xlsm del último mes y medio (fecha, categorías, cuenta y monto), para que veas en la app qué ya está cargado. Los ingresos no se suben, salvo los que cargaste desde la app. Se reemplazan cada vez que sincronizás.</li>
 </ul>
 <p>Esos datos están en un espacio aparte de la base, al que no se puede acceder directamente: solo responde a tu cuenta o a tu computadora (con una clave que existe solo ahí).</p>
 
 <h2>Dictado e IA</h2>
-<p>El micrófono usa el dictado de tu teléfono (el servicio de voz de Google o Apple): no se graba ni se envía audio a esta app. Cuando tocás ↑, el <b>texto</b> que escribiste o dictaste y algunos ejemplos de tu catálogo se envían a OpenAI solo para armar las filas. OpenAI no recibe tu planilla completa ni tus saldos.</p>
+<p>El micrófono usa el dictado de tu teléfono (el servicio de voz de Google o Apple): no se graba ni se envía audio a esta app. Cuando tocás ↑, el <b>texto</b> que escribiste o dictaste algunos ejemplos de tu catálogo y tus últimas filas (sin montos) se envían a OpenAI solo para armar las filas. OpenAI no recibe tu planilla completa ni tus saldos.</p>
 
 <h2>Nada se comparte</h2>
 <p>Los datos no se venden, no se comparten con terceros y no se usan para publicidad.</p>

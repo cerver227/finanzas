@@ -200,7 +200,7 @@ DIAS_RECIENTES = 45
 
 
 def recientes(filas, hoy):
-    """Las filas del Excel de los últimos 45 días, para ver en la app qué ya está cargado."""
+    """Las filas del Excel de los últimos 45 días, para ver en la app qué ya está cargado (sin ingresos, salvo los de la app)."""
     desde = hoy - dt.timedelta(days=DIAS_RECIENTES)
     txt = lambda v: '' if v is None else str(v).strip()
     out = []
@@ -214,6 +214,8 @@ def recientes(filas, hoy):
             continue
         origen = txt(r[33]) if len(r) > 33 else ''
         quien = 'app' if origen.startswith('App Mis Finanzas') else 'claude' if origen.startswith('Claude') else ''
+        if txt(r[2]) == 'Ingreso' and quien != 'app':
+            continue   # los ingresos no se suben, salvo los que cargaste desde la app
         out.append(dict(f=f.isoformat(), t=txt(r[2]), c=txt(r[3]), r=txt(r[4]), d=txt(r[5]), d2=txt(r[6]), cta=txt(r[11]),
                         ars=round(ars, 2) if ars is not None else None, usd=round(usd, 2) if usd is not None else None, q=quien))
     return out
@@ -250,7 +252,7 @@ def subir_catalogo(path=None):
             # Monto de la última vez (para que el atajo venga con ese valor)
             usd = r[9] if isinstance(r[9], (int, float)) and r[9] else None
             val = usd if usd is not None else (ars if isinstance(ars, (int, float)) else None)
-            if val is not None:
+            if val is not None and tipo != 'Ingreso':   # de los ingresos no se sube el monto
                 c['m'], c['mon'] = round(abs(val), 2), 'USD' if usd is not None else 'ARS'
         c['u'] = max(c['u'], f.isoformat())
         combos[k] = c

@@ -10,7 +10,7 @@
 
 Uso: pythonw escuchar_finanzas.py   (lo arranca Windows al iniciar sesión)
 """
-import asyncio, contextlib, ctypes, datetime as dt, glob, io, json, logging, logging.handlers, os, shutil, subprocess, sys, tempfile, time
+import asyncio, contextlib, ctypes, datetime as dt, glob, io, json, logging, logging.handlers, os, re, shutil, subprocess, sys, tempfile, time
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
@@ -33,6 +33,7 @@ HEARTBEAT = 25
 DIAS_RESPALDO = 30
 NO_VENTANA = 0x08000000
 
+SIN_RED = re.compile(r'getaddrinfo|11001|timed out|10060|10065|10051|Network is unreachable|Temporary failure', re.I)
 ESTADO = {'pendientes': 0, 'esperando_excel': False, 'error': '', 'ultima': '', 'conectado': False}
 
 
@@ -111,10 +112,24 @@ class Sync:
     def revisar(self, motivo):
         """Pasa lo pendiente al Excel si se puede. Devuelve True si hizo algo."""
         ok, movs, msg = correr(lambda: S.rpc('fin_pc_bajar', token=S.TOKEN) or [])
+        if not ok and SIN_RED.search(msg):
+            # Al despertar la compu el internet tarda unos segundos: no es un error, reintento
+            for espera in (15, 45):
+                LOG.info('Sin internet todavía (%s). Reintento en %d s.', motivo, espera)
+                time.sleep(espera)
+                ok, movs, msg = correr(lambda: S.rpc('fin_pc_bajar', token=S.TOKEN) or [])
+                if ok or not SIN_RED.search(msg):
+                    break
+            if not ok and SIN_RED.search(msg):
+                return False   # sin internet: no lo muestro como error, la próxima revisión lo intenta de nuevo
         if not ok:
             ESTADO['error'] = msg[-300:]
+            self.error_consulta = True
             LOG.info('Error al consultar (%s): %s', motivo, msg)
             return False
+        if getattr(self, 'error_consulta', False):
+            ESTADO['error'] = ''   # se pudo consultar: el error anterior al consultar ya no vale
+            self.error_consulta = False
         ESTADO['pendientes'] = len(movs)
         if not movs:
             ESTADO['esperando_excel'] = False
