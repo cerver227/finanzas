@@ -5,7 +5,16 @@
    Todo pasa por las funciones fin_* de la base, que solo responden al dueño.
    ===================================================================== */
 const CFG = window.FINANZAS_CONFIG || {};
-const sb = window.supabase && CFG.supabaseUrl ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey) : null;
+// lock sin bloqueo: con el candado del navegador, al volver a la app después de horas en segundo plano
+// la renovación de la sesión podía quedar trabada y todo pedido se quedaba "cargando" para siempre
+const sb = window.supabase && CFG.supabaseUrl ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {
+  auth: { lock: async (_nombre, _espera, fn) => await fn() },
+}) : null;
+// Ningún pedido puede quedar colgado: si no responde a tiempo, error claro
+function conTiempo(promesa, ms, msg) {
+  let t; const corte = new Promise((_, no) => { t = setTimeout(() => no(new Error(msg)), ms); });
+  return Promise.race([promesa, corte]).finally(() => clearTimeout(t));
+}
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
@@ -40,7 +49,7 @@ function toast(msg, btn, fn) {
 // API: se puede reemplazar para probar sin nube
 const API = {
   async rpc(fn, args) {
-    const { data, error } = await sb.rpc(fn, args || {});
+    const { data, error } = await conTiempo(sb.rpc(fn, args || {}), 20000, 'La nube no respondió. Revisá internet y probá de nuevo.');
     if (error) throw error;
     return data;
   },
@@ -50,7 +59,8 @@ const API = {
   borrar: ids => API.rpc('fin_borrar', { ids }),
   catalogo: () => API.rpc('fin_catalogo'),
   async ia(texto, contexto) {
-    const { data, error } = await sb.functions.invoke('finanzas-ia', { body: { texto, contexto, hoy: hoyISO() } });
+    const { data, error } = await conTiempo(sb.functions.invoke('finanzas-ia', { body: { texto, contexto, hoy: hoyISO() } }), 75000,
+      'La IA no respondió a tiempo. Revisá internet y tocá ↑ de nuevo (o cargalo a mano).');
     let res = data;
     if (error) { try { res = await error.context.json(); } catch (e) { res = { error: navigator.onLine ? error.message : 'Sin conexión' }; } }
     if (!res || res.error) throw new Error(res?.error || 'Sin respuesta');
