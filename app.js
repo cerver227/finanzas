@@ -288,6 +288,7 @@ function problemas(m) {
   if (m.tipo === 'Transferencia' && m.cuenta === m.cuenta_destino) p.push('las dos cuentas son iguales');
   if (m.tipo !== 'Transferencia' && !m.categoria) p.push('falta la categoría');
   if (esPrestamo(m) && !m.razon) p.push('falta con quién es el préstamo');
+  if (esPrestamo(m) && !m.sale && /cr[eé]dito/i.test(m.cuenta)) p.push('a una cuenta de crédito no te puede entrar plata: ¿salió?');
   return p;
 }
 
