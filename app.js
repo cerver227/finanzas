@@ -154,10 +154,15 @@ function mejorCombo(m) {
 
 // Palabras que importan de lo que contaste (sin "que", "con", "el"…)
 const VACIAS = new Set('que con por para los las del una uno unos unas como pero mas muy hoy ayer dia fue fui era eso esto esta este estos estas ese esa algo todo toda todos mismo misma creo dicho mejor habia habian pague gaste compre anote ultima ultimo vez mil lucas peso pesos compre comprado comprar gasto gastos gastado pago pagado tarjeta mercado credito debito efectivo cuenta'.split(' '));
-const palabras = t => unicos(norm(t).split(/[^a-z0-9ñ]+/).filter(w => w.length >= 3 && !VACIAS.has(w)));
+// Apodos de la planilla (privados: vienen del catálogo, no del código): { "Como lo escribe": ["Como lo dice", …] }
+const apodos = () => Object.entries(L.cat?.apodos || {}).map(([k, v]) => [norm(k), v.map(norm)]);
+// En lo que contaste, un apodo corto cuenta como nombre solo después de "con", "de", "para"… ("vi" también es un verbo)
+const conNombres = t => apodos().reduce((s, [k, v]) => s.replace(new RegExp(`\\b(con|de|para|a|y|e|lo de) ${k}\\b`, 'g'), `$1 ${v[0]}`), norm(t));
+const palabras = t => unicos(conNombres(t).split(/[^a-z0-9ñ]+/).filter(w => w.length >= 3 && !VACIAS.has(w)));
 // "cables" encaja con "Cable", "tele" con "televisión": misma raíz (5 letras, o la palabra entera si es más corta)
 function coinciden(pal, campos) {
-  const ws = norm(campos).split(/[^a-z0-9ñ]+/).filter(x => x.length >= 3);
+  const cs = apodos().reduce((s, [k, v]) => s.split(/[^a-z0-9ñ]+/).includes(k) ? s + ' ' + v.join(' ') : s, norm(campos));
+  const ws = cs.split(/[^a-z0-9ñ]+/).filter(x => x.length >= 3);
   const raiz = w => w.slice(0, Math.min(5, w.length));
   return pal.filter(w => ws.some(x => raiz(x) === raiz(w) && (x.length >= 4 || x === w))).length;
 }
@@ -187,7 +192,8 @@ function contextoIA(texto) {
   const filas = [...app, ...excel].sort((a, b) => b.f.localeCompare(a.f) || (b.i ?? 1e9) - (a.i ?? 1e9));
   const ultimas = unicos([...filas.filter(x => coinciden(pal, [x.c, x.r, x.d, x.d2].join(' '))).slice(0, 12), ...filas.slice(0, 15)])
     .sort((a, b) => b.f.localeCompare(a.f) || (b.i ?? 1e9) - (a.i ?? 1e9));
-  return `CUENTAS conocidas: ${cuentas().join(', ')}\nLOCALIDADES: ${(L.cat?.localidades || []).join(', ')}\n\n` +
+  return `CUENTAS conocidas: ${cuentas().join(', ')}\nLOCALIDADES: ${(L.cat?.localidades || []).join(', ')}\n` +
+    Object.entries(L.cat?.apodos || {}).map(([k, v]) => `PERSONA: "${k}" en la planilla es ${v[0]} (el dictado puede poner ${[...v, k].join(', ')}). Escribila siempre "${k}".\n`).join('') + '\n' +
     `ÚLTIMAS FILAS que anotó (la más nueva primero: fecha | tipo | categoria | razon | donde | donde2 | cuenta):\n` +
     ultimas.map(x => [x.f, x.t, x.c, x.r, x.d, x.d2, x.cta].join(' | ') + (x.dev ? ' | devolución' : '')).join('\n') +
     `\n\nEJEMPLOS de cómo anota (tipo | categoria | razon | donde | donde2 | localidad | cuenta | veces | última vez; "devolución" = le devolvieron plata de ese gasto):\n` +

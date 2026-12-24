@@ -337,6 +337,7 @@ def subir_catalogo(path=None):
         'recientes': recientes(filas, hoy, cols),
         'revisar': para_revisar(filas, cols),
         'diario': gasto_diario(filas, hoy),
+        'apodos': CFG.get('apodos', {}),   # {"Como lo escribe en la planilla": ["Como lo dice", …]}, en config_pc.json
     }
     if PROBAR:
         print('Catálogo (prueba): %d combinaciones, %d cuentas. No se subió.' % (len(datos['combos']), len(datos['cuentas'])))
