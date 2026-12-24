@@ -195,6 +195,12 @@ function iaPintar() {
   $('ia-texto').readOnly = dict || IA.enviando;
 }
 function iaAlto() { const t = $('ia-texto'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 260) + 'px'; }
+// Borra lo que le contaste a la IA (al guardar). Si estaba dictando, corta el dictado para que no lo vuelva a escribir
+function iaLimpiar() {
+  if (IA.voz || IA.grabando || IA.cerrando) iaFin();
+  IA.base = IA.previo = IA.sesion = IA.enviado = '';
+  $('ia-texto').value = ''; iaAlto(); iaEstado('');
+}
 function iaMostrar() {
   const t = $('ia-texto'), dicho = unir(IA.previo, IA.sesion);
   t.value = IA.base && dicho ? IA.base + '\n' + dicho : (IA.base || dicho); iaAlto();
@@ -247,6 +253,7 @@ $('ia-enviar').onclick = async () => {
   const texto = $('ia-texto').value.trim();
   if (!texto) { toast('Escribí o dictá qué gastaste'); $('ia-texto').focus(); return; }
   if (!navigator.onLine) { toast('Sin conexión: cargalo a mano y se sube cuando vuelva internet.'); return; }
+  IA.enviado = texto;
   IA.enviando = true; iaPintar(); iaEstado('<span class="ia-girando"></span> Armando las filas…');
   try {
     const filas = await API.ia(texto, contextoIA(texto));
@@ -344,7 +351,7 @@ $('rev-guardar').onclick = () => {
   const n = REV.length;
   encolar(REV);
   REV = []; pintarRevision();
-  $('ia-texto').value = ''; iaAlto(); iaEstado('');
+  iaLimpiar();
   toast(n === 1 ? 'Guardado' : `Guardados ${n}`);
 };
 function encolar(lista) {
@@ -571,7 +578,12 @@ $('e-ok').onclick = () => {
   const p = problemas(m);
   if (EOPC.modo !== 'rev' && p.length) return toast(cap(p[0]));
   if (EOPC.modo === 'rev') { REV[EOPC.idx] = m; pintarRevision(); }
-  else { encolar([m]); toast(EOPC.modo === 'nuevo' ? `Guardado ${money(m.monto, m.moneda)}` : 'Cambios guardados'); }
+  else {
+    encolar([m]);
+    // Lo cargaste con un atajo o a mano después de pasar por la IA: ese texto ya no sirve (uno que todavía no mandaste, queda)
+    if (EOPC.modo === 'nuevo' && !REV.length && !IA.enviando && IA.enviado && $('ia-texto').value.trim() === IA.enviado) iaLimpiar();
+    toast(EOPC.modo === 'nuevo' ? `Guardado ${money(m.monto, m.moneda)}` : 'Cambios guardados');
+  }
   cerrarEditor();
 };
 $('e-borrar').onclick = async () => {
