@@ -58,6 +58,7 @@ const API = {
   guardar: filas => API.rpc('fin_guardar', { filas }),
   borrar: ids => API.rpc('fin_borrar', { ids }),
   catalogo: () => API.rpc('fin_catalogo'),
+  gastoIA: () => API.rpc('fin_ia_gasto'),
   async ia(texto, contexto) {
     const { data, error } = await conTiempo(sb.functions.invoke('finanzas-ia', { body: { texto, contexto, hoy: hoyISO(), esfuerzo: 'high' } }), 75000,
       'La IA no respondió a tiempo. Revisá internet y tocá ↑ de nuevo (o cargalo a mano).');
@@ -842,6 +843,19 @@ function pintarResumen() {
     <div class="track"><div class="fill" style="width:${v > 0 && max ? (v / max * 100).toFixed(1) : 0}%"></div></div></div>`).join('')
     : '<div class="muted">Todavía no hay gastos este mes.</div>';
 }
+// Lo que va del mes en la IA (OpenAI informa los tokens de cada uso; el precio está en la función finanzas-ia)
+let GASTO_IA = null;
+async function actualizarGastoIA() {
+  if (!sb || !navigator.onLine) return;
+  try { GASTO_IA = await API.gastoIA(); pintarGastoIA(); } catch (e) { console.warn(e); }
+}
+function pintarGastoIA() {
+  const g = GASTO_IA; $('r-ia-card').classList.toggle('hidden', !g?.usos); if (!g?.usos) return;
+  const usd = +g.usd, tc = tcReciente(), sin = g.usos - g.con_costo;
+  $('r-ia').textContent = !g.con_costo ? 'Sin datos todavía' : 'US$ ' + (usd < 0.01 ? '< 0,01' : usd.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  $('r-ia-sub').textContent = [g.con_costo && tc && usd * tc >= 1 ? 'Unos ' + money(Math.round(usd * tc)) : '', `${g.usos} ${g.usos === 1 ? 'uso' : 'usos'} de 200`,
+    sin ? `${sin} sin costo anotado` : ''].filter(Boolean).join(' · ') + '. Estimado, sin impuestos.';
+}
 function pintarTodo() { pintarAtajos(); pintarLista(); pintarCola(); pintarTabla(); pintarEstadoPC(); pintarResumen(); }
 
 /* ================= Navegación y login ================= */
@@ -850,6 +864,7 @@ document.querySelector('nav').onclick = e => {
   document.querySelectorAll('nav button[data-v]').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('main > section').forEach(s => s.classList.toggle('hidden', s.id !== 'v-' + b.dataset.v));
   window.scrollTo(0, 0);
+  if (b.dataset.v === 'resumen') actualizarGastoIA();
 };
 // Flechita "atrás" del celular: primero cierra el editor o vuelve a Cargar; en Cargar avisa y recién la segunda vez sale.
 // El paso extra se agrega con un toque, porque Chrome ignora los que se agregan solos.

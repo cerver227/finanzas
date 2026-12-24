@@ -170,6 +170,30 @@ begin
   return 'ok';
 end $$;
 
+-- Cuánto costó cada uso de la IA (lo anota la función finanzas-ia con lo que informa OpenAI)
+alter table finanzas.uso_ia add column if not exists tokens int;
+alter table finanzas.uso_ia add column if not exists usd numeric(12,8);
+create or replace function public.fin_ia_costo(p_tokens int, p_usd numeric) returns boolean
+language plpgsql security definer set search_path = finanzas, public as $$
+begin
+  if not finanzas.es_duenio() then raise exception 'NO_AUTORIZADO'; end if;
+  update finanzas.uso_ia set tokens = greatest(p_tokens, 0), usd = greatest(p_usd, 0)
+    where id = (select id from finanzas.uso_ia where user_id = auth.uid() and usd is null
+                and creado > now() - interval '5 minutes' order by id desc limit 1);
+  return found;
+end $$;
+-- Gasto del mes: usos, cuántos tienen el costo anotado y total en dólares
+create or replace function public.fin_ia_gasto() returns jsonb
+language plpgsql stable security definer set search_path = finanzas, public as $$
+begin
+  if not finanzas.es_duenio() then raise exception 'NO_AUTORIZADO'; end if;
+  return (select jsonb_build_object('usos', count(*), 'con_costo', count(usd), 'usd', coalesce(sum(usd), 0))
+    from finanzas.uso_ia where user_id = auth.uid()
+      and creado >= (date_trunc('month', now() at time zone 'America/Argentina/Buenos_Aires') at time zone 'America/Argentina/Buenos_Aires'));
+end $$;
+revoke all on function public.fin_ia_costo(int,numeric), public.fin_ia_gasto() from public, anon;
+grant execute on function public.fin_ia_costo(int,numeric), public.fin_ia_gasto() to authenticated;
+
 -- ---------- Funciones para la compu (con token) ----------
 
 create or replace function finanzas.token_ok(token text) returns boolean

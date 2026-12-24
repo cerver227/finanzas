@@ -112,6 +112,24 @@ async function quedanUsos(req: Request): Promise<string> {
   return String(await r.json());
 }
 
+// Dólares por millón de tokens [entrada, entrada en caché, salida] (developers.openai.com/api/docs/pricing). Al cambiar de modelo, agregarlo acá
+const PRECIOS: Record<string, [number, number, number]> = { 'gpt-6-luna': [0.10, 0.01, 0.50] };
+async function anotarCosto(req: Request, modelo: string, u: any) {
+  const p = PRECIOS[modelo];
+  if (!p || !u) return;
+  const ent = +u.prompt_tokens || 0, cache = Math.min(ent, +u.prompt_tokens_details?.cached_tokens || 0), sal = +u.completion_tokens || 0;
+  const usd = ((ent - cache) * p[0] + cache * p[1] + sal * p[2]) / 1e6;
+  try {
+    const r = await fetch(`${Deno.env.get('SUPABASE_URL')}/rest/v1/rpc/fin_ia_costo`, {
+      method: 'POST',
+      headers: { apikey: req.headers.get('apikey') || Deno.env.get('SUPABASE_ANON_KEY') || '', Authorization: req.headers.get('Authorization') || '', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_tokens: ent + sal, p_usd: usd }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!r.ok) console.warn('fin_ia_costo', r.status);
+  } catch (e) { console.warn('fin_ia_costo', e); }   // si no se puede anotar, las filas salen igual
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'Usá POST' }, 405);
@@ -132,11 +150,12 @@ Deno.serve(async (req) => {
     if (uso === 'mes') return json({ error: 'Llegaste al máximo de cargas con IA de este mes. Podés cargarlo a mano.' }, 429);
     if (uso !== 'ok') return json({ error: 'No se pudo verificar el límite de uso. Probá de nuevo en un rato.' }, 503);
 
+    const modelo = Deno.env.get('OPENAI_MODEL') || 'gpt-6-luna';
     const r = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: Deno.env.get('OPENAI_MODEL') || 'gpt-6-luna',
+        model: modelo,
         reasoning_effort: ESFUERZOS.includes(body.esfuerzo) ? body.esfuerzo : (Deno.env.get('OPENAI_ESFUERZO') || 'medium'),
         messages: [
           { role: 'system', content: SISTEMA },
@@ -147,6 +166,7 @@ Deno.serve(async (req) => {
     });
     const j = await r.json();
     if (!r.ok) return json({ error: 'La IA no respondió: ' + (j?.error?.message || r.status) }, 502);
+    await anotarCosto(req, modelo, j.usage);
     const msg = j.choices?.[0]?.message;
     if (msg?.refusal) return json({ error: 'La IA no quiso completar esto: ' + msg.refusal }, 422);
     let datos;
