@@ -41,6 +41,7 @@ const FILA = {
   required: ['tipo', 'fecha', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'devolucion', 'sale', 'cuotas', 'revisar', 'dudas', 'opciones'],
   additionalProperties: false,
 };
+const ESFUERZOS = ['low', 'medium', 'high'];   // cuánto razona el modelo (más = acierta más, tarda más)
 const SCHEMA = {
   type: 'object',
   properties: { filas: { type: 'array', items: FILA } },
@@ -136,6 +137,7 @@ Deno.serve(async (req) => {
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: Deno.env.get('OPENAI_MODEL') || 'gpt-6-luna',
+        reasoning_effort: ESFUERZOS.includes(body.esfuerzo) ? body.esfuerzo : (Deno.env.get('OPENAI_ESFUERZO') || 'medium'),
         messages: [
           { role: 'system', content: SISTEMA },
           { role: 'user', content: `Fecha de hoy: ${hoy}\n\n${contexto}\n\nLo que contó:\n${texto}` },
