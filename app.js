@@ -79,6 +79,27 @@ function cargarLocal() {
   L.cola ||= []; L.movs ||= [];
 }
 
+// Borrador: lo que le contaste a la IA y las filas sin guardar quedan en el celular, por si salís de la app sin querer
+const KEY_B = () => KEY() + '.borrador';
+function guardarBorrador() {
+  if (!USER) return;
+  try {
+    const texto = $('ia-texto').value;
+    if (texto.trim() || REV.length) localStorage.setItem(KEY_B(), JSON.stringify({ texto, enviado: IA.enviado || '', rev: REV }));
+    else localStorage.removeItem(KEY_B());
+  } catch (e) {}
+}
+function recuperarBorrador() {
+  let b = null;
+  try { b = JSON.parse(localStorage.getItem(KEY_B())); } catch (e) {}
+  if (!b || REV.length || $('ia-texto').value.trim()) return;   // ya hay algo en pantalla: no pisarlo
+  $('ia-texto').value = b.texto || ''; IA.enviado = b.enviado || '';
+  REV = Array.isArray(b.rev) ? b.rev : [];
+  pintarRevision(); iaAlto();
+  if (REV.length) iaEstado('Recuperé lo que te había quedado sin guardar: revisalo abajo.');
+  else if (b.texto) iaEstado('Recuperé lo que habías dictado. Tocá <b>↑</b> para armar las filas.');
+}
+
 const CAMPOS = ['id', 'fecha', 'tipo', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'devolucion', 'dictado', 'sale', 'cuotas', 'revisar'];
 const VACIO = { monto: 0, cuotas: 0, devolucion: false, sale: false, revisar: false };
 const limpio = m => Object.fromEntries(CAMPOS.map(k => [k, m[k] ?? VACIO[k] ?? '']));
@@ -199,13 +220,13 @@ function iaAlto() { const t = $('ia-texto'); t.style.height = 'auto'; t.style.he
 function iaLimpiar() {
   if (IA.voz || IA.grabando || IA.cerrando) iaFin();
   IA.base = IA.previo = IA.sesion = IA.enviado = '';
-  $('ia-texto').value = ''; iaAlto(); iaEstado('');
+  $('ia-texto').value = ''; iaAlto(); iaEstado(''); guardarBorrador();
 }
 function iaMostrar() {
   const t = $('ia-texto'), dicho = unir(IA.previo, IA.sesion);
-  t.value = IA.base && dicho ? IA.base + '\n' + dicho : (IA.base || dicho); iaAlto();
+  t.value = IA.base && dicho ? IA.base + '\n' + dicho : (IA.base || dicho); iaAlto(); guardarBorrador();
 }
-$('ia-texto').addEventListener('input', iaAlto);
+$('ia-texto').addEventListener('input', () => { iaAlto(); guardarBorrador(); });
 $('ia-mic').onclick = () => {
   if (IA.cerrando) return;
   if (IA.grabando) return iaTerminar();
@@ -253,7 +274,7 @@ $('ia-enviar').onclick = async () => {
   const texto = $('ia-texto').value.trim();
   if (!texto) { toast('Escribí o dictá qué gastaste'); $('ia-texto').focus(); return; }
   if (!navigator.onLine) { toast('Sin conexión: cargalo a mano y se sube cuando vuelva internet.'); return; }
-  IA.enviado = texto;
+  IA.enviado = texto; guardarBorrador();
   IA.enviando = true; iaPintar(); iaEstado('<span class="ia-girando"></span> Armando las filas…');
   try {
     const filas = await API.ia(texto, contextoIA(texto));
@@ -334,6 +355,7 @@ function pintarRevision() {
   const mal = REV.filter(m => problemas(m).length).length;
   $('rev-guardar').textContent = REV.length > 1 ? `Guardar las ${REV.length}` : 'Guardar';
   $('rev-guardar').disabled = !!mal;
+  guardarBorrador();
 }
 // Si en lo que contaste hay préstamos con una persona, cómo queda la diferencia (lo que salió menos lo que entró)
 function saldoPrestamos() {
@@ -762,9 +784,21 @@ document.querySelector('nav').onclick = e => {
   document.querySelectorAll('main > section').forEach(s => s.classList.toggle('hidden', s.id !== 'v-' + b.dataset.v));
   window.scrollTo(0, 0);
 };
+// Flechita "atrás" del celular: primero cierra el editor o vuelve a Cargar; en Cargar avisa y recién la segunda vez sale.
+// El paso extra se agrega con un toque, porque Chrome ignora los que se agregan solos.
+const armarAtras = () => { if (!history.state?.app) history.pushState({ app: 1 }, ''); };
+document.addEventListener('click', armarAtras);
+$('ia-texto').addEventListener('input', armarAtras);
+window.addEventListener('popstate', () => {
+  if (history.state?.app) return;
+  if (!$('modal').classList.contains('hidden')) { cerrarEditor(); return armarAtras(); }
+  const cargar = document.querySelector('nav button[data-v="cargar"]');
+  if (!cargar.classList.contains('on')) { cargar.click(); return armarAtras(); }
+  toast('Tocá atrás otra vez para salir');
+});
 $('salir-btn').onclick = async () => {
   if (L.cola.length && !confirm(`Hay ${L.cola.length} sin subir. Si salís se pierden. ¿Salir igual?`)) return;
-  try { localStorage.removeItem(KEY()); } catch (e) {}
+  try { localStorage.removeItem(KEY()); localStorage.removeItem(KEY_B()); } catch (e) {}
   if (sb) await sb.auth.signOut().catch(() => {});
   location.reload();
 };
@@ -776,7 +810,7 @@ $('btn-google').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', op
 
 async function entrar(user) {
   USER = user; $('login').classList.add('hidden');
-  cargarLocal(); iaPintar(); pintarTodo();
+  cargarLocal(); iaPintar(); pintarTodo(); recuperarBorrador();
   try {
     if (!(await API.esDuenio())) { mostrarLogin('Esta app es privada y esa cuenta no tiene acceso.'); await sb.auth.signOut().catch(() => {}); return; }
   } catch (e) { if (navigator.onLine) console.warn(e); }
@@ -785,7 +819,7 @@ async function entrar(user) {
 
 (async function inicio() {
   iaPintar();
-  if (!sb) { USER = { id: 'local' }; cargarLocal(); pintarTodo(); return; }   // sin nube: modo prueba
+  if (!sb) { USER = { id: 'local' }; cargarLocal(); pintarTodo(); recuperarBorrador(); return; }   // sin nube: modo prueba
   const p = new URLSearchParams(location.search + '&' + location.hash.slice(1));
   if (p.get('error_description')) {
     history.replaceState(null, '', location.pathname);
