@@ -166,6 +166,31 @@ function coinciden(pal, campos) {
   const raiz = w => w.slice(0, Math.min(5, w.length));
   return pal.filter(w => ws.some(x => raiz(x) === raiz(w) && (x.length >= 4 || x === w))).length;
 }
+// Frases que ya dijiste y cómo quedaron anotadas al final (con tus correcciones): columna Dictado del Excel + lo reciente de la app
+function frasesDichas() {
+  const out = new Map();
+  for (const m of todos()) {
+    const x = (m.dictado || '').replace(/\s+/g, ' ').trim(); if (!x) continue;
+    if (!out.has(x)) out.set(x, { x: x.slice(0, 240), f: m.fecha, y: [] });
+    out.get(x).y.push([m.tipo, m.categoria, m.razon, m.donde, m.donde2, m.cuenta, m.tipo === 'Transferencia' ? 0 : entraPlata(m) ? 1 : 0]);
+  }
+  // Si está en los dos lados manda el Excel, que puede tener correcciones hechas a mano
+  for (const g of L.cat?.frases || []) {
+    for (const k of out.keys()) if (k.slice(0, 240) === g.x) out.delete(k);
+    out.set(g.x, g);
+  }
+  return [...out.values()];
+}
+const sinNumeros = t => palabras(t).filter(w => !/^\d+$/.test(w));
+// Solo las más parecidas a lo que acabás de contar (hasta 6). Si ninguna se parece, no se manda nada
+function frasesParecidas(texto) {
+  const pal = sinNumeros(texto), fs = frasesDichas(); if (!pal.length || !fs.length) return [];
+  const raiz = w => w.slice(0, 5), raices = fs.map(g => new Set(sinNumeros(g.x).map(raiz)));
+  const peso = w => { const n = raices.filter(s => s.has(raiz(w))).length; return n <= 3 ? 3 : n <= 15 ? 2 : 1; };
+  const total = pal.reduce((s, w) => s + peso(w), 0);
+  return fs.map((g, i) => [pal.reduce((s, w) => s + (raices[i].has(raiz(w)) ? peso(w) : 0), 0) / total, g])
+    .filter(x => x[0] >= 0.34).sort((a, b) => b[0] - a[0] || b[1].f.localeCompare(a[1].f)).slice(0, 6).map(x => x[1]);
+}
 // Ejemplos para la IA: lo más parecido a lo que contaste + lo más usado + las últimas filas
 // Los ingresos del Excel no se muestran, salvo los que cargaste desde la app
 const recientesVisibles = () => (L.cat?.recientes || []).filter(x => x.t !== 'Ingreso' || x.q === 'app');
@@ -192,8 +217,11 @@ function contextoIA(texto) {
   const filas = [...app, ...excel].sort((a, b) => b.f.localeCompare(a.f) || (b.i ?? 1e9) - (a.i ?? 1e9));
   const ultimas = unicos([...filas.filter(x => coinciden(pal, [x.c, x.r, x.d, x.d2].join(' '))).slice(0, 12), ...filas.slice(0, 15)])
     .sort((a, b) => b.f.localeCompare(a.f) || (b.i ?? 1e9) - (a.i ?? 1e9));
+  const dichas = frasesParecidas(texto);
+  const frases = !dichas.length ? '' : `FRASES PARECIDAS que ya dijo y cómo quedaron anotadas AL FINAL, con sus correcciones (# = un número; tipo | categoria | razon | donde | donde2 | cuenta). Si ahora cuenta lo mismo, anotalo igual. Si es otra cosa, no las copies, y no agregues detalles que ahora no dijo:\n` +
+    dichas.map(g => `"${g.x.replace(/\d[\d.,]*/g, '#')}" → ` + g.y.map(y => y.slice(0, 6).join(' | ') + (y[6] ? (y[0] === 'Gasto' ? ' (devolución)' : ' (entró)') : y[0] === 'Ingreso' ? ' (salió)' : '')).join(' ; ')).join('\n') + '\n\n';
   return `CUENTAS conocidas: ${cuentas().join(', ')}\nLOCALIDADES: ${(L.cat?.localidades || []).join(', ')}\n` +
-    Object.entries(L.cat?.apodos || {}).map(([k, v]) => `PERSONA: "${k}" en la planilla es ${v[0]} (el dictado puede poner ${[...v, k].join(', ')}). Escribila siempre "${k}".\n`).join('') + '\n' +
+    Object.entries(L.cat?.apodos || {}).map(([k, v]) => `PERSONA: "${k}" en la planilla es ${v[0]} (el dictado puede poner ${[...v, k].join(', ')}). Escribila siempre "${k}".\n`).join('') + '\n' + frases +
     `ÚLTIMAS FILAS que anotó (la más nueva primero: fecha | tipo | categoria | razon | donde | donde2 | cuenta):\n` +
     ultimas.map(x => [x.f, x.t, x.c, x.r, x.d, x.d2, x.cta].join(' | ') + (x.dev ? ' | devolución' : '')).join('\n') +
     `\n\nEJEMPLOS de cómo anota (tipo | categoria | razon | donde | donde2 | localidad | cuenta | veces | última vez; "devolución" = le devolvieron plata de ese gasto):\n` +
@@ -445,6 +473,9 @@ function sinInventar(m, cuantas) {
   if (cuantas > 1 || m.devolucion || !detalleSupuesto(m) || /mism|[uú]ltim|igual|siempre/i.test(m.dictado)) return m;
   const pal = palabras(m.dictado).filter(w => !/^\d+$/.test(w));
   if (!pal.length || pal.some(w => !coinciden([w], [m.categoria, m.razon, m.donde].join(' ')))) return m;
+  // Si ya dijiste lo mismo y lo dejaste anotado así, no es un invento: es como lo anotás vos
+  const igual = [...new Set(pal)].sort().join(' ');
+  if (frasesDichas().some(g => sinNumeros(g.x).sort().join(' ') === igual && g.y.some(y => norm(y[3]) === norm(m.donde) && norm(y[4]) === norm(m.donde2)))) return m;
   const dicho = g => !g.d2 || coinciden(pal, g.d2) ? 1 : 0;
   const g = hermanas(m).sort((a, b) => dicho(b) - dicho(a) || b.n - a.n)[0];
   return { ...m, donde2: g.d2 };

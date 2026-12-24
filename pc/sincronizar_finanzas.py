@@ -231,6 +231,25 @@ def para_revisar(filas, cols):
     return sorted(out, key=lambda x: x['f'], reverse=True)[:50]
 
 
+def frases(filas, cols, tope=200):
+    """Lo que se le contó a la IA (columna Dictado) y cómo quedó anotado al final, sin montos. Las últimas `tope` frases."""
+    i = cols.get('Dictado')
+    if i is None:
+        return []
+    out = {}
+    for r in filas:
+        dic = ' '.join(str(r[i] or '').split()) if len(r) > i else ''
+        if not dic or not isinstance(r[0], dt.datetime):
+            continue
+        ars = r[8] if isinstance(r[8], (int, float)) else 0
+        g = out.setdefault(dic, dict(x=dic[:240], f=r[0].date().isoformat(), y=[]))
+        g['f'] = max(g['f'], r[0].date().isoformat())
+        y = [str(r[k] or '').strip() for k in (2, 3, 4, 5, 6, 11)] + [1 if ars < 0 else 0]
+        if y not in g['y'] and len(g['y']) < 6:
+            g['y'].append(y)
+    return sorted(out.values(), key=lambda g: g['f'], reverse=True)[:tope]
+
+
 def recientes(filas, hoy, cols=None):
     """Las filas del Excel de los últimos 45 días, para ver en la app qué ya está cargado (sin ingresos, salvo los de la app)."""
     desde = hoy - dt.timedelta(days=DIAS_RECIENTES)
@@ -338,6 +357,7 @@ def subir_catalogo(path=None):
         'recientes': recientes(filas, hoy, cols),
         'revisar': para_revisar(filas, cols),
         'diario': gasto_diario(filas, hoy),
+        'frases': frases(filas, cols),
         'apodos': CFG.get('apodos', {}),   # {"Como lo escribe en la planilla": ["Como lo dice", …]}, en config_pc.json
     }
     if PROBAR:
