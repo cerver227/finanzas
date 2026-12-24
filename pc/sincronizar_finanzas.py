@@ -137,7 +137,8 @@ def armar_csv(movs, wb):
             nota = 'REVISAR: ' + nota if nota else 'REVISAR'
         cuotas = int(m.get('cuotas') or 0)
         base = dict(fecha=m['fecha'], tipo=m['tipo'], localidad=m.get('localidad') or '', origen=ORIGEN,
-                    cuotas=str(cuotas) if cuotas > 1 else '', notas=nota)
+                    cuotas=str(cuotas) if cuotas > 1 else '', notas=nota,
+                    dictado=' '.join((m.get('dictado') or '').split()))   # lo que le contó a la IA, tal cual
         if m['tipo'] == 'Transferencia':
             if not m.get('cuenta_destino'):
                 raise SystemExit('La transferencia del %s por %s no tiene cuenta de destino. Corregila en la app.' % (m['fecha'], num(monto)))
@@ -174,7 +175,7 @@ def pasar_al_excel():
     tmp = tempfile.mkdtemp(prefix='finanzas_')
     csv_path = os.path.join(tmp, 'filas.csv')
     salida = os.path.join(tmp, 'Finanzas_nuevo.xlsm')
-    cols = ['fecha', 'tipo', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'ars', 'cuenta', 'origen', 'cuotas', 'notas']
+    cols = ['fecha', 'tipo', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'ars', 'cuenta', 'origen', 'cuotas', 'notas', 'dictado']
     with open(csv_path, 'w', encoding='utf8', newline='') as fh:
         w = csv.DictWriter(fh, cols, delimiter=';')
         w.writeheader()
