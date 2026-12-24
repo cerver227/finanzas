@@ -416,12 +416,12 @@ function sinInventar(m, cuantas) {
 }
 // Hasta 3 opciones para cuando la IA dudó o inventó algo:
 // primero las que propuso la IA (las conocidas con su ×n, las inventadas como "nueva"), después las parecidas de tu historial
-// ¿Hay otras combinaciones que nombran lo que dijiste tanto como la elegida?
+// ¿Hay otras combinaciones que nombran lo que dijiste tanto como la elegida, y que usás parecido de seguido?
 function variasIgualDeParecidas(m) {
   if (m.tipo !== 'Gasto' || !m.dictado) return false;
   const pal = palabras(m.dictado), k = claveMov(m), w = coinciden(pal, [m.categoria, m.razon, m.donde, m.donde2].join(' '));
   return grupos(c => !c.dev === !m.devolucion && c.t === m.tipo)
-    .some(g => g.n > 1 && claveCombo(g) !== k && coinciden(pal, [g.c, g.r, g.d, g.d2].join(' ')) >= Math.max(1, w));
+    .some(g => g.n > 1 && g.n >= vecesDe(m) / 2 && claveCombo(g) !== k && coinciden(pal, [g.c, g.r, g.d, g.d2].join(' ')) >= Math.max(1, w));
 }
 function alternativas(m) {
   if (m.tipo === 'Transferencia') return [];
@@ -439,7 +439,7 @@ function alternativas(m) {
     const hace = u => (Date.now() - new Date(u || '2000-01-01')) / 864e5;
     parecidas = todas.map(g => {
       const w = coinciden(pal, [g.c, g.r, g.d, g.d2].join(' '));
-      const p = w ? 2 * w + (norm(g.c) === norm(m.categoria) ? 1 : 0) + (norm(g.d) === norm(m.donde) ? 1 : 0) : 0;
+      const p = w ? 2 * w + (norm(g.c) === norm(m.categoria) ? 1 : 0) + (claveSinD2(g) === claveSinD2({ t: m.tipo, c: m.categoria, r: m.razon, d: m.donde }) ? 3 : 0) : 0;
       return [p + Math.log(1 + g.n) / 4 + (hace(g.u) < 60 ? 1 : 0), p, g];
     }).filter(x => x[1] >= 2).sort((a, b) => b[0] - a[0]).map(x => x[2]);
   }
