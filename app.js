@@ -313,7 +313,7 @@ $('ia-enviar').onclick = async () => {
   try {
     const filas = await API.ia(texto, contextoIA(texto));
     if (!filas.length) { iaEstado('La IA no encontró movimientos en eso. Probá contarlo de otra forma o cargalo a mano.'); return; }
-    REV = filas.map(f => montoDeLaUltimaVez(sinInventar(completar({ ...f, id: uid(), dictado: texto }), filas.length)));
+    REV = filas.map(f => montoDeLaUltimaVez(sinInventar(porHistorial(completar({ ...f, id: uid(), dictado: texto }), filas.length), filas.length)));
     pintarRevision();
     iaEstado(`${REV.length === 1 ? 'Quedó 1 fila' : `Quedaron ${REV.length} filas`}: revisalas abajo (tocá una para cambiarla).`);
   } catch (e) {
@@ -480,6 +480,29 @@ function sinInventar(m, cuantas) {
   const g = hermanas(m).sort((a, b) => dicho(b) - dicho(a) || b.n - a.n)[0];
   return { ...m, donde2: g.d2 };
 }
+// Lo que tu historial deja claro no depende de la IA:
+// 1) si nombraste a una persona de tu planilla, la fila va como la anotás siempre con esa persona (cena con ella → el lugar y el nombre de siempre)
+// 2) si la IA dejó el lugar vacío y nunca lo anotás así, pone tu forma más usada y avisa
+function porHistorial(m, cuantas) {
+  if (m.tipo !== 'Gasto' || m.devolucion || !m.dictado) return m;
+  const tiene = (g, k) => [g.r, g.d, g.d2].some(x => norm(x).split(/[^a-z0-9ñ]+/).includes(k));
+  const poner = (g, dudas) => ({ ...m, categoria: g.c, razon: g.r, donde: g.d, donde2: g.d2, localidad: g.l || m.localidad, dudas });
+  const otrasDudas = m.dudas.split(/\s*[;·]\s*/).filter(d => d && !/d[oó]nde|lugar|vac[ií]o|con qui[eé]n/i.test(d)).join('; ');
+  const mismas = grupos(c => !c.dev && c.t === 'Gasto' && norm(c.c) === norm(m.categoria)).sort((a, b) => b.n - a.n);
+  const pal = palabras(m.dictado), fila = { r: m.razon, d: m.donde, d2: m.donde2 };
+  for (const [k, v] of apodos()) {
+    if (!v.some(x => pal.includes(x)) || [k, ...v].some(x => tiene(fila, x))) continue;
+    if (new RegExp(`\\w+ de (${v.join('|')})\\b`).test(norm(m.dictado))) continue;            // "los papás de…" es otra persona
+    if (cuantas > 1 && !v.concat(k).some(x => norm(m.nota).split(/[^a-z0-9ñ]+/).includes(x))) continue;   // varias filas: solo la que la nombra
+    const g = mismas.find(x => norm(x.r) === norm(m.razon) && tiene(x, k) && x.n > 1);
+    if (g) return { ...poner(g, otrasDudas), nota: new RegExp(`^(con |a |para )?(${[k, ...v].join('|')})\\.?$`).test(norm(m.nota)) ? '' : m.nota };
+  }
+  if (!m.donde && !m.donde2 && vecesDe(m) === 0) {
+    const g = mismas.find(x => norm(x.r) === norm(m.razon) && x.n > 1);
+    if (g) return poner(g, [otrasDudas, 'no dijiste dónde: puse lo que más usás'].filter(Boolean).join('; '));
+  }
+  return m;
+}
 // Hasta 3 opciones para cuando la IA dudó o inventó algo:
 // primero las que propuso la IA (las conocidas con su ×n, las inventadas como "nueva"), después las parecidas de tu historial
 // ¿Hay otras combinaciones que nombran lo que dijiste tanto como la elegida, y que usás parecido de seguido?
@@ -503,9 +526,11 @@ function alternativas(m) {
   if (dudaDeQue || vecesDe(m) === 0 || detalleSupuesto(m) || variasIgualDeParecidas(m)) {
     const pal = palabras(m.dictado || [m.categoria, m.razon, m.donde, m.donde2].join(' '));
     const hace = u => (Date.now() - new Date(u || '2000-01-01')) / 864e5;
+    const wm = coinciden(pal, [m.categoria, m.razon, m.donde, m.donde2].join(' '));
     parecidas = todas.map(g => {
       const w = coinciden(pal, [g.c, g.r, g.d, g.d2].join(' '));
-      const p = w ? 2 * w + (norm(g.c) === norm(m.categoria) ? 1 : 0) + (claveSinD2(g) === claveSinD2({ t: m.tipo, c: m.categoria, r: m.razon, d: m.donde }) ? 3 : 0) : 0;
+      // De otra categoría, solo si nombra más de lo que dijiste que la fila elegida
+      const p = w && (norm(g.c) === norm(m.categoria) || w > wm) ? 2 * w + (norm(g.c) === norm(m.categoria) ? 1 : 0) + (claveSinD2(g) === claveSinD2({ t: m.tipo, c: m.categoria, r: m.razon, d: m.donde }) ? 3 : 0) : 0;
       return [p + Math.log(1 + g.n) / 4 + (hace(g.u) < 60 ? 1 : 0), p, g];
     }).filter(x => x[1] >= 2).sort((a, b) => b[0] - a[0]).map(x => x[2]);
   }
