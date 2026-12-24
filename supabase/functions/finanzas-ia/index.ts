@@ -29,13 +29,16 @@ const FILA = {
     cuenta_destino: S,
     nota: S,
     devolucion: { type: 'boolean' },
+    sale: { type: 'boolean' },
+    cuotas: { type: 'integer' },
+    revisar: { type: 'boolean' },
     dudas: S,
     opciones: {
       type: 'array',
       items: { type: 'object', properties: { categoria: S, razon: S, donde: S, donde2: S }, required: ['categoria', 'razon', 'donde', 'donde2'], additionalProperties: false },
     },
   },
-  required: ['tipo', 'fecha', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'devolucion', 'dudas', 'opciones'],
+  required: ['tipo', 'fecha', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'devolucion', 'sale', 'cuotas', 'revisar', 'dudas', 'opciones'],
   additionalProperties: false,
 };
 const SCHEMA = {
@@ -48,14 +51,22 @@ const SISTEMA = `Sos el asistente de la planilla de finanzas personales de una p
 
 El texto viene de un DICTADO del celular: puede tener palabras mal transcriptas, cortadas o que suenan parecido. Interpretá por cómo suena y por el contexto.
 
-Cada fila tiene: tipo, fecha, categoria, razon, donde, donde2, localidad, monto, moneda, cuenta, cuenta_destino, nota, devolucion, dudas, opciones.
+Cada fila tiene: tipo, fecha, categoria, razon, donde, donde2, localidad, monto, moneda, cuenta, cuenta_destino, nota, devolucion, sale, cuotas, revisar, dudas, opciones.
 
 Reglas:
 - Una fila por cada gasto, ingreso o transferencia que mencione. Si en una frase cuenta varias cosas, devolvé varias filas.
 - Si cuenta algo que hizo y que en los ejemplos es un gasto (ej. "fui a jugar al fútbol") pero NO dice cuánto, IGUAL armá la fila con monto 0 y poné en "dudas" "no dijo el monto" (la app completa el de la última vez). Devolvé cero filas solo si el texto no habla de nada que se anote.
-- tipo: "Gasto" (pagó algo), "Ingreso" (le entró plata: sueldo, cobró un trabajo, le prestaron, intereses) o "Transferencia" (movió SU plata de una cuenta suya a otra suya; ej. "pasé 100 mil de Santander a Mercado Pago").
+- tipo: "Gasto" (pagó algo), "Ingreso" (le entró plata: sueldo, cobró un trabajo, intereses, y TODOS los préstamos, ver PRÉSTAMOS) o "Transferencia" (movió SU plata de una cuenta suya a otra suya; ej. "pasé 100 mil de Santander a Mercado Pago").
 - monto: número positivo (0 si no lo dijo), sin signo, en la moneda que dijo. "24 lucas" o "24 mil" = 24000; "una luca" = 1000; "dos palos" = 2000000. moneda: "ARS" salvo que diga dólares ("USD").
 - devolucion: DEVOLUCIONES DE GASTOS. Cuando alguien le pasa/devuelve plata por algo que él pagó ("me pasaron", "me devolvieron", "me transfirieron su parte", "me pagaron lo de la cena"), NO es un Ingreso: es una fila tipo "Gasto" con devolucion=true y EXACTAMENTE la misma categoria, razon, donde, donde2 y localidad que el gasto al que corresponde (en la planilla va como la misma fila en negativo). Si en el mismo relato está el gasto, copiá sus valores; si no, usá la combinación de los ejemplos marcados "devolución" o la del gasto que describe. La cuenta es a dónde le llegó la plata, no con qué pagó él: si no lo dice, usá la cuenta más usada en los ejemplos marcados "devolución" (casi siempre MP) y mencionalo en "dudas". En todo lo demás devolucion=false.
+- PRÉSTAMOS (plata que va y viene con otra persona: papá, mamá, un amigo): SIEMPRE tipo "Ingreso", categoria "Préstamo", razon = la persona escrita como en los ejemplos ("Papá", "Mamá", "Nacho"…; si dice "mis viejos" o "mi familia", "Familia"), donde y donde2 "", devolucion=false, opciones=[]. Una fila por CADA movimiento de plata, con sale=true si la plata SALIÓ de una cuenta de él y sale=false si ENTRÓ. "cuenta" es la de él en ese movimiento.
+  · Pagó algo QUE ES PARA OTRA PERSONA con su tarjeta o su cuenta, y esa persona le pasó la plata = DOS filas: lo que pagó (sale=true, con qué pagó) y lo que le pasaron (sale=false, a dónde le llegó). Cada una con SU monto: si le pasaron de más o de menos, NO los iguales ni agregues otra fila, la diferencia queda sola como préstamo. Si dice un solo monto para las dos, usá el mismo en ambas. Ej.: "le pagué el seguro a mi papá con la visa, 54.007, y me pasó 54 mil por mercado pago" → (Préstamo, Papá, 54007, crédito, sale=true) y (Préstamo, Papá, 54000, MP, sale=false).
+  · Cambio de plata con alguien ("mi mamá me dio 80 mil en efectivo y yo se los pasé por mercado pago") = DOS filas: Efectivo sale=false y MP sale=true. NO es Transferencia: la Transferencia es solo entre cuentas de él, sin otra persona.
+  · Una sola punta = UNA fila: "le presté 20 lucas a Nacho" o "le devolví a papá lo que le debía" → sale=true; "papá me prestó 50 mil" o "Nacho me devolvió lo que le presté" → sale=false. Si pagó algo para otro y no contó que ya se lo pasaron, solo la fila sale=true: no inventes la otra.
+  · Si se la pasaron pero no dice a dónde, usá MP y avisalo en "dudas". Lo que pagó para el otro (el seguro, la luz…) va en "nota" de la fila sale=true.
+  · Diferencia con devolucion: si el gasto es SUYO o compartido y le devuelven una parte (la cena con amigos, la nafta), es Gasto con devolucion=true, no préstamo. Si dice "préstamo", "le presté", "me prestó", "le debo" o "me debe", es préstamo.
+- sale: true solo en préstamos donde la plata salió de él. En todo lo demás false.
+- cuotas: cantidad de cuotas SIN INTERÉS si dijo que lo pagó en cuotas ("en 3 cuotas", "en 6 sin interés" → 3, 6). 0 si fue en un pago o no dijo nada. "monto" es SIEMPRE el total de la compra: "3 cuotas de 20 mil" → monto 60000, cuotas 3. Si aclara que son CON interés: cuotas 0 y poné "N cuotas con interés" en "nota".
 - fecha: AAAA-MM-DD. Usá la fecha de hoy que te paso para resolver "ayer", "el sábado", etc. Si no dice, la de hoy.
 - SI SE REFIERE A ALGO QUE YA ANOTÓ ("lo mismo que la última vez", "como el otro día", "mi última compra de…", "lo anoté como…"): buscá en ÚLTIMAS FILAS (y si no está, en EJEMPLOS, mirando "última vez") la fila MÁS NUEVA que coincida con lo que describe y copiá su categoria, razon, donde y donde2 TAL CUAL. Si él dice cómo lo anotó ("lo anoté como cables"), eso manda: buscá esa palabra en esos campos. Lo que dice ahora (monto, cuenta, fecha) reemplaza a lo de esa fila.
 - NUNCA mezcles campos de combinaciones distintas (ej. categoria de una y razon de otra) ni inventes donde/donde2 si hay un ejemplo o una fila que encaja: copiá la combinación completa. Entre dos que encajan igual, preferí la usada más recientemente.
@@ -64,7 +75,8 @@ Reglas:
 - cuenta_destino: solo en Transferencia (la cuenta que recibe; "cuenta" es la que manda). En Gasto e Ingreso, "".
 - En Transferencia: categoria y razon "Transferencia", donde y donde2 "".
 - localidad: la primera de LOCALIDADES (donde vive) salvo que diga que estaba en otro lado. Usarla por defecto es lo normal: NUNCA lo menciones en "dudas".
-- nota: si contó detalles que sirven para saber qué fue exactamente y no entran en los otros campos (qué compró, para qué o para quién, con quién, por qué), resumilos en pocas palabras (máximo 10), en su tono. No repitas lo que ya dicen categoria, razon, donde, cuenta o monto, ni cosas como "lo mismo que la última vez". "" si no agregó nada.
+- nota: si contó detalles que sirven para saber qué fue exactamente y no entran en los otros campos (qué compró, para qué o para quién, con quién, por qué), resumilos en pocas palabras (máximo 10), en su tono. No repitas lo que ya dicen categoria, razon, donde, cuenta o monto, ni cosas como "lo mismo que la última vez". "" si no agregó nada. Si pide dejar algo anotado ("anotá que…", "dejá en notas que…"), escribilo completo, aunque pase las 10 palabras.
+- revisar: true si pide acordarse, chequear o confirmar algo más adelante, o cuenta algo que TODAVÍA NO PASÓ y hay que verificar ("anotá que hay que ver si me hacen el reintegro", "supuestamente me devuelven el 20%"). En "nota" poné qué hay que revisar, corto y claro ("ver si hicieron el reintegro del 20%"). Un reintegro o devolución que todavía no llegó NO es una fila aparte ni se resta del monto: es solo la nota en la fila del gasto. false en lo demás.
 - dudas: en pocas palabras, lo que supusiste o no quedó claro (ej. "no dijo con qué pagó: puse MP"). "" si está todo claro.
 - CUANDO NO HAY UNA COMBINACIÓN QUE ENCAJE JUSTO: en la fila poné la combinación CONOCIDA (de los ejemplos o de las últimas filas) más usada que tenga sentido para lo que contó. Solo si ninguna conocida tiene sentido, armá una nueva siguiendo su estilo (categorías y razones de las listas, mismas mayúsculas) y avisalo en "dudas".
 - opciones: hasta 3 OTRAS combinaciones (categoria, razon, donde, donde2) que también podrían ser, la más probable primero: primero conocidas que encajen, y si no alcanzan, inventadas en su estilo. Si la fila copia una combinación conocida que encaja claramente, o es una Transferencia, opciones = [].

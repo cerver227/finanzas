@@ -75,6 +75,12 @@
   <div class="pc-estado hidden" id="pc-estado-2"></div>
   <p class="small muted" id="lista-info"></p>
   <div class="pending hidden" id="cola-aviso"></div>
+  <div id="revisar-wrap" class="hidden">
+    <h2>Para revisar</h2>
+    <div id="revisar"></div>
+    <p class="small muted">Cuando lo resuelvas, borrá la palabra REVISAR de la columna Notas en el Excel y sale de acá.</p>
+    <h2>Todo</h2>
+  </div>
   <div id="lista"></div>
 </section>
 
@@ -119,8 +125,10 @@
       <div><label class="lbl">Moneda</label><div class="chips nomt" id="e-moneda"></div></div>
     </div>
     <div id="e-dev-wrap" style="margin-top:10px"><button class="chip small" id="e-dev" type="button">↩ Me devolvieron (va en negativo)</button></div>
+    <div id="e-sale-wrap" style="margin-top:10px"><button class="chip small" id="e-sale" type="button">↗ Salió plata mía (préstamo, va en positivo)</button></div>
     <label class="lbl" id="e-cuenta-lbl">Cuenta</label><div class="chips nomt" id="e-cuentas"></div>
     <div id="e-destino-wrap"><label class="lbl">A qué cuenta</label><div class="chips nomt" id="e-destinos"></div></div>
+    <div id="e-cuotas-wrap"><label class="lbl">Cuotas sin interés</label><input id="e-cuotas" inputmode="numeric" placeholder="Un pago"></div>
     <div id="e-clasif">
       <div class="row2">
         <div><label class="lbl">Categoría</label><input id="e-categoria" list="dl-categoria" autocomplete="off"></div>
@@ -135,7 +143,8 @@
       <div><label class="lbl">Fecha</label><input type="date" id="e-fecha"></div>
       <div><label class="lbl">Localidad</label><input id="e-localidad" list="dl-localidad" autocomplete="off"></div>
     </div>
-    <label class="lbl">Nota (va a la columna Origen)</label><input id="e-nota">
+    <label class="lbl">Nota (va a la columna Notas)</label><input id="e-nota">
+    <div style="margin-top:8px"><button class="chip small" id="e-revisar" type="button">🔎 Para revisar más adelante</button></div>
     <div class="small aviso hidden" id="e-dudas"></div>
     <div class="btns">
       <button class="btn danger" id="e-borrar">Borrar</button>

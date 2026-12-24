@@ -47,6 +47,10 @@ create table if not exists finanzas.movimientos (
   actualizado     timestamptz not null default now()
 );
 alter table finanzas.movimientos add column if not exists devolucion boolean not null default false;
+-- Préstamos: Ingreso · Préstamo · Persona. sale = salió plata tuya (va en positivo); si no, entró (negativo)
+alter table finanzas.movimientos add column if not exists sale boolean not null default false;
+alter table finanzas.movimientos add column if not exists cuotas int not null default 0;         -- cuotas sin interés (0 = un pago)
+alter table finanzas.movimientos add column if not exists revisar boolean not null default false; -- la nota es algo para revisar más adelante
 create index if not exists fin_mov_estado on finanzas.movimientos (user_id, estado, fecha);
 
 -- Catálogo de cómo anotás (lo arma la compu desde Finanzas.xlsm). Solo el último monto de cada combinación.
@@ -107,18 +111,21 @@ begin
   if jsonb_typeof(filas) <> 'array' or jsonb_array_length(filas) > 50 then raise exception 'FILAS_INVALIDAS'; end if;
   for f in select * from jsonb_array_elements(filas) loop
     insert into finanzas.movimientos as m (id, user_id, fecha, tipo, categoria, razon, donde, donde2, localidad,
-        monto, moneda, cuenta, cuenta_destino, nota, dictado, devolucion)
+        monto, moneda, cuenta, cuenta_destino, nota, dictado, devolucion, sale, cuotas, revisar)
     values (left(f->>'id', 60), auth.uid(), (f->>'fecha')::date, f->>'tipo',
         left(coalesce(f->>'categoria',''),80), left(coalesce(f->>'razon',''),80), left(coalesce(f->>'donde',''),80),
         left(coalesce(f->>'donde2',''),80), left(coalesce(f->>'localidad',''),80),
         (f->>'monto')::numeric, coalesce(f->>'moneda','ARS'), left(coalesce(f->>'cuenta',''),60),
         left(coalesce(f->>'cuenta_destino',''),60), left(coalesce(f->>'nota',''),300), left(coalesce(f->>'dictado',''),2000),
-        coalesce((f->>'devolucion')::boolean, false) and f->>'tipo' = 'Gasto')
+        coalesce((f->>'devolucion')::boolean, false) and f->>'tipo' = 'Gasto',
+        coalesce((f->>'sale')::boolean, false) and f->>'tipo' = 'Ingreso',
+        least(greatest(coalesce(nullif(f->>'cuotas','')::int, 0), 0), 60), coalesce((f->>'revisar')::boolean, false))
     on conflict (id) do update set
         fecha = excluded.fecha, tipo = excluded.tipo, categoria = excluded.categoria, razon = excluded.razon,
         donde = excluded.donde, donde2 = excluded.donde2, localidad = excluded.localidad, monto = excluded.monto,
         moneda = excluded.moneda, cuenta = excluded.cuenta, cuenta_destino = excluded.cuenta_destino,
-        nota = excluded.nota, devolucion = excluded.devolucion, actualizado = now()
+        nota = excluded.nota, devolucion = excluded.devolucion, sale = excluded.sale,
+        cuotas = excluded.cuotas, revisar = excluded.revisar, actualizado = now()
       where m.user_id = auth.uid() and m.estado = 'pendiente';
     n := n + 1;
   end loop;

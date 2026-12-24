@@ -132,16 +132,21 @@ def armar_csv(movs, wb):
             ars = lambda signo: '=%s%s*%s' % ('-' if signo < 0 else '', num(monto), num(tc))
         else:
             ars = lambda signo: num(signo * monto)
-        origen = ORIGEN + (' · ' + m['nota'] if m.get('nota') else '')
-        base = dict(fecha=m['fecha'], tipo=m['tipo'], localidad=m.get('localidad') or '', origen=origen)
+        nota = ' '.join((m.get('nota') or '').split())
+        if m.get('revisar'):   # para revisar más adelante: la app lo muestra hasta que borres la palabra REVISAR en el Excel
+            nota = 'REVISAR: ' + nota if nota else 'REVISAR'
+        cuotas = int(m.get('cuotas') or 0)
+        base = dict(fecha=m['fecha'], tipo=m['tipo'], localidad=m.get('localidad') or '', origen=ORIGEN,
+                    cuotas=str(cuotas) if cuotas > 1 else '', notas=nota)
         if m['tipo'] == 'Transferencia':
             if not m.get('cuenta_destino'):
                 raise SystemExit('La transferencia del %s por %s no tiene cuenta de destino. Corregila en la app.' % (m['fecha'], num(monto)))
             for cuenta, signo in ((m['cuenta'], 1), (m['cuenta_destino'], -1)):
                 filas.append(dict(base, categoria='Transferencia', razon='Transferencia', donde='', donde2='', ars=ars(signo), cuenta=cuenta))
         else:
-            # Ingreso y devolución de un gasto van en negativo (la devolución es la misma fila del gasto)
-            signo = -1 if m['tipo'] == 'Ingreso' or m.get('devolucion') else 1
+            # Ingreso y devolución de un gasto van en negativo (la devolución es la misma fila del gasto).
+            # Préstamos: Ingreso · Préstamo · Persona, positivo si salió plata (sale) y negativo si entró
+            signo = -1 if (m['tipo'] == 'Ingreso' and not m.get('sale')) or m.get('devolucion') else 1
             filas.append(dict(base, categoria=m['categoria'], razon=m['razon'], donde=m['donde'], donde2=m['donde2'], ars=ars(signo), cuenta=m['cuenta']))
     return filas
 
@@ -161,7 +166,7 @@ def pasar_al_excel():
     filas = armar_csv(movs, wb)
     wb.close()
     for f in filas:
-        print('  %s  %-13s %-14s %-14s %-14s %-12s %12s  %s' % (f['fecha'], f['tipo'], f['categoria'][:14], f['razon'][:14], (f['donde'] or '')[:14], f['cuenta'][:12], f['ars'], f['origen'][len(ORIGEN):]))
+        print('  %s  %-13s %-14s %-14s %-14s %-12s %12s  %s' % (f['fecha'], f['tipo'], f['categoria'][:14], f['razon'][:14], (f['donde'] or '')[:14], f['cuenta'][:12], f['ars'], ' · '.join(x for x in (f['cuotas'] and f['cuotas'] + ' cuotas', f['notas']) if x)))
     if PROBAR:
         print('(modo prueba: no se escribió nada)')
         return 0
@@ -169,7 +174,7 @@ def pasar_al_excel():
     tmp = tempfile.mkdtemp(prefix='finanzas_')
     csv_path = os.path.join(tmp, 'filas.csv')
     salida = os.path.join(tmp, 'Finanzas_nuevo.xlsm')
-    cols = ['fecha', 'tipo', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'ars', 'cuenta', 'origen']
+    cols = ['fecha', 'tipo', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'ars', 'cuenta', 'origen', 'cuotas', 'notas']
     with open(csv_path, 'w', encoding='utf8', newline='') as fh:
         w = csv.DictWriter(fh, cols, delimiter=';')
         w.writeheader()
@@ -197,9 +202,35 @@ def pasar_al_excel():
 
 
 DIAS_RECIENTES = 45
+MAX_COL = 45   # alcanza hasta las columnas nuevas del final (Cuotas sin interés, Notas)
 
 
-def recientes(filas, hoy):
+def columnas(wb):
+    """Posición de cada título de la fila 2 de Gastos."""
+    tit = next(wb['Gastos'].iter_rows(min_row=2, max_row=2, max_col=MAX_COL, values_only=True))
+    return {str(t).strip(): i for i, t in enumerate(tit) if t}
+
+
+def para_revisar(filas, cols):
+    """Filas con la nota "REVISAR…" (de cualquier fecha). Ingresos, solo los de la app."""
+    i = cols.get('Notas')
+    if i is None:
+        return []
+    out = []
+    for r in filas:
+        nota = str(r[i] or '').strip() if len(r) > i else ''
+        if not nota.upper().startswith('REVISAR') or not isinstance(r[0], dt.datetime):
+            continue
+        if str(r[2] or '').strip() == 'Ingreso' and not str(r[33] or '').startswith(ORIGEN):
+            continue
+        ars = r[8] if isinstance(r[8], (int, float)) else None
+        out.append(dict(f=r[0].date().isoformat(), t=str(r[2] or ''), c=str(r[3] or ''), r=str(r[4] or ''), d=str(r[5] or ''),
+                        d2=str(r[6] or ''), cta=str(r[11] or ''), ars=round(ars, 2) if ars is not None else None,
+                        nt=nota[7:].lstrip(' :·-')[:300]))
+    return sorted(out, key=lambda x: x['f'], reverse=True)[:50]
+
+
+def recientes(filas, hoy, cols=None):
     """Las filas del Excel de los últimos 45 días, para ver en la app qué ya está cargado (sin ingresos, salvo los de la app)."""
     desde = hoy - dt.timedelta(days=DIAS_RECIENTES)
     txt = lambda v: '' if v is None else str(v).strip()
@@ -213,11 +244,17 @@ def recientes(filas, hoy):
         if ars is None and usd is None:
             continue
         origen = txt(r[33]) if len(r) > 33 else ''
+        extra = lambda c: r[cols[c]] if cols and c in cols and len(r) > cols[c] else None
         quien = 'app' if origen.startswith('App Mis Finanzas') else 'claude' if origen.startswith('Claude') else ''
         if txt(r[2]) == 'Ingreso' and quien != 'app':
             continue   # los ingresos no se suben, salvo los que cargaste desde la app
         out.append(dict(f=f.isoformat(), t=txt(r[2]), c=txt(r[3]), r=txt(r[4]), d=txt(r[5]), d2=txt(r[6]), cta=txt(r[11]),
                         ars=round(ars, 2) if ars is not None else None, usd=round(usd, 2) if usd is not None else None, q=quien))
+        cu, nt = extra('Cuotas sin interés'), txt(extra('Notas'))[:300]
+        if isinstance(cu, (int, float)) and cu > 1:
+            out[-1]['cu'] = int(cu)
+        if nt:
+            out[-1]['nt'] = nt
     return out
 
 
@@ -254,7 +291,8 @@ def gasto_diario(filas, hoy, meses=3):
 def subir_catalogo(path=None):
     """path: leer otra copia del Excel (sirve para leerlo aunque esté abierto)."""
     wb = leer_libro(path or XLSM)
-    filas = filas_gastos(wb, max_col=34)
+    filas = filas_gastos(wb, max_col=MAX_COL)
+    cols = columnas(wb)
     autos = leer_automaticos(wb)
     wb.close()
     hoy = dt.date.today()
@@ -296,7 +334,8 @@ def subir_catalogo(path=None):
         'localidades': [l for l, _ in localidades.most_common(20)],
         'combos': [dict(t=k[0], c=k[1], r=k[2], d=k[3], d2=k[4], l=k[5], cta=k[6], dev=k[7], auto=int(not k[7] and es_automatico(autos, k[0], k[1], k[2], k[3], k[4])), n=v['n'], u=v['u'], m=v.get('m'), mon=v.get('mon', 'ARS')) for k, v in lista],
         'automaticos': [a['que'] for a in autos],
-        'recientes': recientes(filas, hoy),
+        'recientes': recientes(filas, hoy, cols),
+        'revisar': para_revisar(filas, cols),
         'diario': gasto_diario(filas, hoy),
     }
     if PROBAR:

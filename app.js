@@ -79,8 +79,12 @@ function cargarLocal() {
   L.cola ||= []; L.movs ||= [];
 }
 
-const CAMPOS = ['id', 'fecha', 'tipo', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'devolucion', 'dictado'];
-const limpio = m => Object.fromEntries(CAMPOS.map(k => [k, m[k] ?? (k === 'monto' ? 0 : k === 'devolucion' ? false : '')]));
+const CAMPOS = ['id', 'fecha', 'tipo', 'categoria', 'razon', 'donde', 'donde2', 'localidad', 'monto', 'moneda', 'cuenta', 'cuenta_destino', 'nota', 'devolucion', 'dictado', 'sale', 'cuotas', 'revisar'];
+const VACIO = { monto: 0, cuotas: 0, devolucion: false, sale: false, revisar: false };
+const limpio = m => Object.fromEntries(CAMPOS.map(k => [k, m[k] ?? VACIO[k] ?? '']));
+// Préstamos: Ingreso · Préstamo · Persona. Con "sale" salió plata tuya (prestaste, pagaste por otro o devolviste): va en positivo
+const esPrestamo = m => m.tipo === 'Ingreso' && norm(m.categoria) === 'prestamo';
+const entraPlata = m => (m.tipo === 'Ingreso' && !m.sale) || !!m.devolucion;
 
 // Sube la cola. Lo que no se pudo subir queda guardado en el celular.
 let subiendo = false;
@@ -266,10 +270,14 @@ function completar(f) {
     nota: f.nota || '', dictado: f.dictado || '',
     dudas: (f.dudas || '').split(/\s*[;·]\s*/).filter(d => !(/localidad/i.test(d) && norm(f.localidad || '') === norm(localidadDef()))).join('; '),
     devolucion: f.tipo === 'Gasto' && (f.devolucion === true || f.devolucion === 'true'),
+    sale: f.tipo === 'Ingreso' && (f.sale === true || f.sale === 'true'),
+    cuotas: f.tipo !== 'Transferencia' && Number(f.cuotas) > 1 ? Math.min(60, Math.round(Number(f.cuotas))) : 0,
+    revisar: f.revisar === true || f.revisar === 'true',
     opciones: (Array.isArray(f.opciones) ? f.opciones : []).filter(o => o && o.categoria).slice(0, 3),
   };
   if (m.tipo === 'Transferencia') { m.categoria = m.razon = 'Transferencia'; m.donde = m.donde2 = ''; }
   else m.cuenta_destino = '';
+  if (entraPlata(m)) m.cuotas = 0;   // las cuotas son de lo que pagás
   return m;
 }
 function problemas(m) {
@@ -279,24 +287,28 @@ function problemas(m) {
   if (m.tipo === 'Transferencia' && !m.cuenta_destino) p.push('falta a qué cuenta');
   if (m.tipo === 'Transferencia' && m.cuenta === m.cuenta_destino) p.push('las dos cuentas son iguales');
   if (m.tipo !== 'Transferencia' && !m.categoria) p.push('falta la categoría');
+  if (esPrestamo(m) && !m.razon) p.push('falta con quién es el préstamo');
   return p;
 }
 
 /* ================= Revisión ================= */
 let REV = [];
 function itemHTML(m, { quien = 'rev', idx = 0 } = {}) {
-  const ing = m.tipo === 'Ingreso' || m.devolucion, tr = m.tipo === 'Transferencia';
+  const ing = entraPlata(m), tr = m.tipo === 'Transferencia';
   const t = tr ? `${m.cuenta} → ${m.cuenta_destino || '?'}` : [m.categoria, m.razon].filter(Boolean).join(' · ') || '(sin categoría)';
   const s = tr ? 'Transferencia' : [m.donde, m.donde2, m.cuenta].filter(Boolean).join(' · ');
   const probs = quien === 'rev' ? problemas(m) : [];
   const duda = [...probs, ...(quien === 'rev' && m.dudas ? [m.dudas] : [])];
   const veces = quien === 'rev' ? vecesDe(m) : null;
-  const tags = (veces === null ? '' : `<span class="tag">${veces ? '×' + veces : 'nueva'}</span>`) + (m.devolucion ? '<span class="tag">↩ te devolvieron</span>' : '') + (m.estado === 'pasado' ? '<span class="tag">✓ en el Excel</span>' : quien === 'lista' ? '<span class="tag">⏳ falta pasar</span>' : '') +
+  const tags = (veces === null ? '' : `<span class="tag">${veces ? '×' + veces : 'nueva'}</span>`) + (m.devolucion ? '<span class="tag">↩ te devolvieron</span>' : '') +
+    (m.tipo === 'Ingreso' && m.sale ? '<span class="tag">↗ salió</span>' : esPrestamo(m) ? '<span class="tag">↘ entró</span>' : '') +
+    (m.cuotas > 1 ? `<span class="tag">${m.cuotas} cuotas</span>` : '') + (m.estado === 'pasado' ? '<span class="tag">✓ en el Excel</span>' : quien === 'lista' ? '<span class="tag">⏳ falta pasar</span>' : '') +
     (m.local ? '<span class="tag">⏳ sin subir</span>' : '');
   return `<button class="item ${ing ? 'ing' : ''} ${m.estado === 'pasado' ? 'pasado' : ''} ${duda.length ? 'duda' : ''}" data-q="${quien}" data-i="${idx}" data-id="${esc(m.id)}">
     <span class="mid"><div class="t">${esc(t)}${tags}</div><div class="s">${esc(s)}</div>
+    ${m.nota || m.revisar ? `<div class="s" style="white-space:normal">${m.revisar ? '🔎 Para revisar' + (m.nota ? ': ' : '') : '📝 '}${esc(m.nota)}</div>` : ''}
     ${duda.length ? `<div class="d">⚠ ${esc(duda.join(' · '))}</div>` : ''}</span>
-    <span class="amt">${ing ? '+' : ''}${money(m.monto, m.moneda)}<small>${fechaCorta(m.fecha)}</small></span></button>` +
+    <span class="amt">${ing ? '+' : m.tipo === 'Ingreso' ? '−' : ''}${money(m.monto, m.moneda)}<small>${fechaCorta(m.fecha)}</small></span></button>` +
     (quien === 'rev' ? altsHTML(m, idx) : '');
 }
 function altsHTML(m, idx) {
@@ -310,10 +322,20 @@ function fechaCorta(iso) {
 }
 function pintarRevision() {
   $('revision-wrap').classList.toggle('hidden', !REV.length);
-  $('revision').innerHTML = REV.map((m, i) => itemHTML(m, { quien: 'rev', idx: i })).join('');
+  $('revision').innerHTML = REV.map((m, i) => itemHTML(m, { quien: 'rev', idx: i })).join('') + saldoPrestamos();
   const mal = REV.filter(m => problemas(m).length).length;
   $('rev-guardar').textContent = REV.length > 1 ? `Guardar las ${REV.length}` : 'Guardar';
   $('rev-guardar').disabled = !!mal;
+}
+// Si en lo que contaste hay préstamos con una persona, cómo queda la diferencia (lo que salió menos lo que entró)
+function saldoPrestamos() {
+  const por = {};
+  for (const m of REV) if (esPrestamo(m) && m.razon && m.monto > 0) {
+    const g = por[m.razon + '|' + m.moneda] ||= { quien: m.razon, mon: m.moneda, v: 0 };
+    g.v += m.sale ? m.monto : -m.monto;
+  }
+  return Object.values(por).map(g => { const v = Math.round(g.v * 100) / 100;
+    return `<p class="small muted" style="margin:8px 4px">🤝 Préstamo ${esc(g.quien)}: ${v === 0 ? 'queda en cero.' : v > 0 ? `quedan ${money(v, g.mon)} a tu favor.` : `quedan ${money(-v, g.mon)} a favor de ${esc(g.quien)}.`}</p>`; }).join('');
 }
 $('rev-descartar').onclick = () => { REV = []; pintarRevision(); iaEstado(''); };
 $('rev-guardar').onclick = () => {
@@ -406,7 +428,7 @@ function usarAlternativa(i, a) {
 }
 // Sin monto: pone el de la última vez de ese gasto (y la cuenta, si faltaba)
 function montoDeLaUltimaVez(m) {
-  if (m.monto > 0 || m.tipo === 'Transferencia') return m;
+  if (m.monto > 0 || m.tipo === 'Transferencia' || esPrestamo(m)) return m;
   const g = grupoDe(m); if (!g?.m) return m;
   return { ...m, monto: g.m, moneda: g.mon || 'ARS', cuenta: m.cuenta || g.cta,
     dudas: [...m.dudas.split(/\s*[;·]\s*/).filter(d => d && !/no dijo el monto/i.test(d)), 'puse el monto de la última vez'].join(' · ') };
@@ -444,6 +466,7 @@ function chips(el, items, sel, onPick) {
 function abrirEditor(m, opc) {
   E = { ...m }; EOPC = opc;
   $('e-monto').value = m.monto ? nf.format(m.monto) : '';
+  $('e-cuotas').value = m.cuotas > 1 ? m.cuotas : '';
   for (const k of ['categoria', 'razon', 'donde', 'donde2', 'localidad', 'nota', 'fecha']) $('e-' + k).value = m[k] || '';
   $('e-title').textContent = opc.modo === 'nuevo' ? 'Nuevo movimiento' : opc.modo === 'rev' ? 'Revisar fila' : 'Editar movimiento';
   $('e-borrar').textContent = opc.modo === 'rev' ? 'Quitar' : 'Borrar';
@@ -457,6 +480,7 @@ function abrirEditor(m, opc) {
 function leerEditor() {
   for (const k of ['categoria', 'razon', 'donde', 'donde2', 'localidad', 'nota', 'fecha']) E[k] = $('e-' + k).value.trim();
   E.monto = parseMonto($('e-monto').value) || 0;
+  E.cuotas = parseInt($('e-cuotas').value, 10) || 0;
 }
 function pintarEditor() {
   const tr = E.tipo === 'Transferencia';
@@ -465,9 +489,13 @@ function pintarEditor() {
   const cs = cuentas().includes(E.cuenta) || !E.cuenta ? cuentas() : [...cuentas(), E.cuenta];
   chips($('e-cuentas'), cs, E.cuenta, v => { E.cuenta = v; pintarEditor(); });
   chips($('e-destinos'), cuentas().filter(c => c !== E.cuenta), E.cuenta_destino, v => { E.cuenta_destino = v; pintarEditor(); });
-  $('e-cuenta-lbl').textContent = tr ? 'De qué cuenta sale' : E.tipo === 'Ingreso' ? 'A qué cuenta entró' : E.devolucion ? 'A qué cuenta te llegó' : 'Con qué pagaste';
+  $('e-cuenta-lbl').textContent = tr ? 'De qué cuenta sale' : E.tipo === 'Ingreso' ? (E.sale ? 'De qué cuenta salió' : 'A qué cuenta entró') : E.devolucion ? 'A qué cuenta te llegó' : 'Con qué pagaste';
   $('e-dev-wrap').classList.toggle('hidden', E.tipo !== 'Gasto');
   $('e-dev').classList.toggle('on', !!E.devolucion);
+  $('e-sale-wrap').classList.toggle('hidden', E.tipo !== 'Ingreso');
+  $('e-sale').classList.toggle('on', !!E.sale);
+  $('e-cuotas-wrap').classList.toggle('hidden', tr || entraPlata(E));
+  $('e-revisar').classList.toggle('on', !!E.revisar);
   $('e-destino-wrap').classList.toggle('hidden', !tr);
   $('e-clasif').classList.toggle('hidden', tr);
   listas();
@@ -494,9 +522,11 @@ function listas() {
 }));
 $('e-cuentas').addEventListener('click', () => { E.cuentaElegida = true; });
 $('e-dev').onclick = () => { leerEditor(); E.devolucion = !E.devolucion; pintarEditor(); };
+$('e-sale').onclick = () => { leerEditor(); E.sale = !E.sale; if (E.sale && !E.categoria) $('e-categoria').value = E.categoria = 'Préstamo'; pintarEditor(); };
+$('e-revisar').onclick = () => { leerEditor(); E.revisar = !E.revisar; pintarEditor(); if (E.revisar && !E.nota) $('e-nota').focus(); };
 $('e-tipo').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
-  leerEditor(); const antes = E.tipo; E.tipo = b.dataset.t; if (E.tipo !== 'Gasto') E.devolucion = false;
+  leerEditor(); const antes = E.tipo; E.tipo = b.dataset.t; if (E.tipo !== 'Gasto') E.devolucion = false; if (E.tipo !== 'Ingreso') E.sale = false;
   if (E.tipo === 'Transferencia') { E.categoria = E.razon = 'Transferencia'; E.donde = E.donde2 = ''; }
   else if (antes === 'Transferencia') { E.categoria = E.razon = ''; E.cuenta_destino = ''; }
   for (const k of ['categoria', 'razon', 'donde', 'donde2']) $('e-' + k).value = E[k];
@@ -538,7 +568,7 @@ function pintarLista() {
   $('lista-info').textContent = L.cat?.recientes
     ? `Lo del Excel está al ${new Date(foto).toLocaleString('es-AR', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}.`
     : 'Cuando la compu sincronice, acá también vas a ver lo que ya está en el Excel.';
-  pintarEstadoPC();
+  pintarEstadoPC(); pintarRevisar();
   if (!ms.length) { $('lista').innerHTML = '<div class="empty">No hay nada cargado.</div>'; return; }
   let html = '', dia = null;
   for (const m of ms) {
@@ -546,6 +576,16 @@ function pintarLista() {
     html += m.html;
   }
   $('lista').innerHTML = html;
+}
+// Notas para revisar más adelante: las del Excel (Notas que empiezan con REVISAR, de cualquier fecha) + las que faltan pasar
+function pintarRevisar() {
+  const foto = L.cat?.actualizado || '';
+  const app = todos().filter(m => m.revisar && (m.estado !== 'pasado' || (m.pasado_el || '') > foto))
+    .map(m => ({ f: m.fecha, c: m.categoria, r: m.razon, d: m.donde, cta: m.cuenta, txt: money(m.monto, m.moneda), nt: m.nota }));
+  const xs = [...app, ...(L.cat?.revisar || []).map(x => ({ ...x, txt: x.ars == null ? '' : money(Math.abs(x.ars)) }))].sort((a, b) => b.f.localeCompare(a.f));
+  $('revisar-wrap').classList.toggle('hidden', !xs.length);
+  $('revisar').innerHTML = xs.map(x => `<div class="item excel"><span class="mid"><div class="t" style="white-space:normal">🔎 ${esc(x.nt || 'Revisar')}</div>
+    <div class="s">${esc([x.c, x.r !== x.c ? x.r : '', x.d !== x.r ? x.d : '', x.cta].filter(Boolean).join(' · '))}</div></span><span class="amt">${x.txt}<small>${fechaCorta(x.f)}</small></span></div>`).join('');
 }
 // Una fila tal como está en Finanzas.xlsm (solo para ver)
 function filaExcelHTML(x) {
@@ -555,9 +595,10 @@ function filaExcelHTML(x) {
   const s = tr ? 'Transferencia' : [x.d, x.d2 !== x.d ? x.d2 : '', x.cta].filter(Boolean).join(' · ');
   const tag = x.q === 'app' ? '<span class="tag">📱 app</span>' : x.q === 'claude' ? '<span class="tag">🤖 Claude</span>' : '';
   const dev = x.t === 'Gasto' && neg;
-  const signo = ing || dev ? '+' : tr ? (neg ? '+' : '−') : '';
-  return `<div class="item excel ${ing || dev ? 'ing' : ''}">
-    <span class="mid"><div class="t">${esc(t)}${dev ? '<span class="tag">↩ te devolvieron</span>' : ''}${tag}</div><div class="s">${esc(s)}</div></span>
+  const entra = (ing && neg) || dev;
+  const signo = entra ? '+' : ing ? '−' : tr ? (neg ? '+' : '−') : '';
+  return `<div class="item excel ${entra ? 'ing' : ''}">
+    <span class="mid"><div class="t">${esc(t)}${dev ? '<span class="tag">↩ te devolvieron</span>' : ''}${x.cu ? `<span class="tag">${x.cu} cuotas</span>` : ''}${tag}</div><div class="s">${esc(s)}</div>${x.nt ? `<div class="s" style="white-space:normal">📝 ${esc(x.nt)}</div>` : ''}</span>
     <span class="amt">${signo}${money(monto, mon)}<small>${ing || tr || dev ? esc(x.t) : ''}</small></span></div>`;
 }
 document.addEventListener('click', e => {
@@ -581,10 +622,10 @@ let TABLA_N = 30;
 function filasTabla() {
   const foto = L.cat?.actualizado || '';
   const app = todos().filter(m => m.estado !== 'pasado' || !L.cat?.recientes || (m.pasado_el || '') > foto).flatMap(m => {
-    const base = { f: m.fecha, t: m.tipo, c: m.categoria, r: m.razon, d: m.donde, d2: m.donde2, l: m.localidad, usd: null, q: 'pend' };
+    const base = { f: m.fecha, t: m.tipo, c: m.categoria, r: m.razon, d: m.donde, d2: m.donde2, l: m.localidad, usd: null, q: 'pend', cu: m.cuotas > 1 ? m.cuotas : null, nt: [m.revisar ? 'REVISAR' : '', m.nota].filter(Boolean).join(': ') };
     const v = n => m.moneda === 'USD' ? { usd: n } : { ars: n };
     if (m.tipo === 'Transferencia') return [{ ...base, ...v(m.monto), cta: m.cuenta, d: '', d2: '' }, { ...base, ...v(-m.monto), cta: m.cuenta_destino, d: '', d2: '' }];
-    return [{ ...base, ...v(m.tipo === 'Ingreso' || m.devolucion ? -m.monto : m.monto), cta: m.cuenta }];
+    return [{ ...base, ...v(entraPlata(m) ? -m.monto : m.monto), cta: m.cuenta }];
   });
   // El Excel viene en el orden de la planilla: lo último anotado de cada día, último
   const excel = recientesVisibles().map((x, i) => ({ ...x, i }));
@@ -596,10 +637,10 @@ function pintarTabla() {
   if (!filas.length) return;
   const ddmm = iso => iso.slice(8, 10) + '/' + iso.slice(5, 7);
   const num = x => x.usd != null ? 'US$ ' + nf.format(x.usd) : nf.format(x.ars ?? 0);
-  $('tabla').innerHTML = '<thead><tr><th>Fecha</th><th>Tipo</th><th>Categoría</th><th>Razón</th><th>Dónde</th><th>Dónde 2</th><th class="n">ARS</th><th>Cuenta</th></tr></thead><tbody>' +
+  $('tabla').innerHTML = '<thead><tr><th>Fecha</th><th>Tipo</th><th>Categoría</th><th>Razón</th><th>Dónde</th><th>Dónde 2</th><th class="n">ARS</th><th>Cuenta</th><th>Cuotas</th><th>Notas</th></tr></thead><tbody>' +
     filas.slice(0, TABLA_N).map(x => `<tr class="${x.q === 'pend' ? 'pend' : ''}">
       <td>${ddmm(x.f)}${x.q === 'pend' ? ' ⏳' : x.q === 'app' ? ' 📱' : x.q === 'claude' ? ' 🤖' : ''}</td><td>${esc(x.t)}</td><td>${esc(x.c)}</td><td>${esc(x.r)}</td>
-      <td>${esc(x.d)}</td><td>${esc(x.d2)}</td><td class="n ${(x.usd ?? x.ars) < 0 ? 'neg' : ''}">${num(x)}</td><td>${esc(x.cta)}</td></tr>`).join('') + '</tbody>';
+      <td>${esc(x.d)}</td><td>${esc(x.d2)}</td><td class="n ${(x.usd ?? x.ars) < 0 ? 'neg' : ''}">${num(x)}</td><td>${esc(x.cta)}</td><td>${x.cu || ''}</td><td>${esc(x.nt || '')}</td></tr>`).join('') + '</tbody>';
   $('tabla-mas').classList.toggle('hidden', filas.length <= TABLA_N);
 }
 $('tabla-mas').onclick = () => { TABLA_N += 50; pintarTabla(); };
