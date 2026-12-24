@@ -59,7 +59,7 @@ const API = {
   borrar: ids => API.rpc('fin_borrar', { ids }),
   catalogo: () => API.rpc('fin_catalogo'),
   async ia(texto, contexto) {
-    const { data, error } = await conTiempo(sb.functions.invoke('finanzas-ia', { body: { texto, contexto, hoy: hoyISO() } }), 75000,
+    const { data, error } = await conTiempo(sb.functions.invoke('finanzas-ia', { body: { texto, contexto, hoy: hoyISO(), esfuerzo: 'high' } }), 75000,
       'La IA no respondió a tiempo. Revisá internet y tocá ↑ de nuevo (o cargalo a mano).');
     let res = data;
     if (error) { try { res = await error.context.json(); } catch (e) { res = { error: navigator.onLine ? error.message : 'Sin conexión' }; } }
