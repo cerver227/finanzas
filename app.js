@@ -132,7 +132,7 @@ function mejorCombo(m) {
 }
 
 // Palabras que importan de lo que contaste (sin "que", "con", "el"…)
-const VACIAS = new Set('que con por para los las del una uno unos unas como pero mas muy hoy ayer dia fue fui era eso esto esta este estos estas ese esa algo todo toda todos mismo misma creo dicho mejor habia habian pague gaste compre anote ultima ultimo vez mil lucas peso pesos compra compras compre comprado comprar gasto gastos gastado pago pagado tarjeta mercado credito debito efectivo cuenta'.split(' '));
+const VACIAS = new Set('que con por para los las del una uno unos unas como pero mas muy hoy ayer dia fue fui era eso esto esta este estos estas ese esa algo todo toda todos mismo misma creo dicho mejor habia habian pague gaste compre anote ultima ultimo vez mil lucas peso pesos compre comprado comprar gasto gastos gastado pago pagado tarjeta mercado credito debito efectivo cuenta'.split(' '));
 const palabras = t => unicos(norm(t).split(/[^a-z0-9ñ]+/).filter(w => w.length >= 3 && !VACIAS.has(w)));
 // "cables" encaja con "Cable", "tele" con "televisión": misma raíz (5 letras, o la palabra entera si es más corta)
 function coinciden(pal, campos) {
@@ -251,7 +251,7 @@ $('ia-enviar').onclick = async () => {
   try {
     const filas = await API.ia(texto, contextoIA(texto));
     if (!filas.length) { iaEstado('La IA no encontró movimientos en eso. Probá contarlo de otra forma o cargalo a mano.'); return; }
-    REV = filas.map(f => montoDeLaUltimaVez(completar({ ...f, id: uid(), dictado: texto })));
+    REV = filas.map(f => montoDeLaUltimaVez(sinInventar(completar({ ...f, id: uid(), dictado: texto }), filas.length)));
     pintarRevision();
     iaEstado(`${REV.length === 1 ? 'Quedó 1 fila' : `Quedaron ${REV.length} filas`}: revisalas abajo (tocá una para cambiarla).`);
   } catch (e) {
@@ -392,8 +392,37 @@ function vecesDe(m) {
   return combos().filter(c => !c.dev === !m.devolucion && claveCombo(c) === k).reduce((s, c) => s + c.n, 0);
 }
 function grupoDe(m) { const k = claveMov(m); return grupos(c => !c.dev === !m.devolucion).find(g => claveCombo(g) === k) || null; }
+// Las que son iguales salvo el Dónde 2 (Casa · Casa · Compras: Super, Casa, Farmacia…)
+function hermanas(m) {
+  const k = [m.tipo, m.categoria, m.razon, m.donde].map(norm).join('|');
+  return grupos(c => !c.dev === !m.devolucion).filter(g => claveSinD2(g) === k);
+}
+// ¿El Dónde 2 es un detalle que no dijiste y que otras veces fue distinto?
+function detalleSupuesto(m) {
+  if (m.tipo !== 'Gasto' || !m.donde2 || !m.dictado || coinciden(palabras(m.dictado), m.donde2)) return false;
+  const hs = hermanas(m), total = hs.reduce((s, g) => s + g.n, 0);
+  const esta = hs.find(g => norm(g.d2) === norm(m.donde2))?.n || 0;
+  return hs.length > 1 && esta < 0.8 * total;
+}
+// Si todo lo que dijiste ya está en categoría/razón/dónde, el Dónde 2 no salió de tu relato (ej. "compras de la casa" → Farmacia):
+// pone la variante que sí nombra lo que dijiste o, si no hay, la más usada. Si dijiste algo más ("ibuprofeno"), respeta a la IA.
+function sinInventar(m, cuantas) {
+  if (cuantas > 1 || m.devolucion || !detalleSupuesto(m) || /mism|[uú]ltim|igual|siempre/i.test(m.dictado)) return m;
+  const pal = palabras(m.dictado).filter(w => !/^\d+$/.test(w));
+  if (!pal.length || pal.some(w => !coinciden([w], [m.categoria, m.razon, m.donde].join(' ')))) return m;
+  const dicho = g => !g.d2 || coinciden(pal, g.d2) ? 1 : 0;
+  const g = hermanas(m).sort((a, b) => dicho(b) - dicho(a) || b.n - a.n)[0];
+  return { ...m, donde2: g.d2 };
+}
 // Hasta 3 opciones para cuando la IA dudó o inventó algo:
 // primero las que propuso la IA (las conocidas con su ×n, las inventadas como "nueva"), después las parecidas de tu historial
+// ¿Hay otras combinaciones que nombran lo que dijiste tanto como la elegida?
+function variasIgualDeParecidas(m) {
+  if (m.tipo !== 'Gasto' || !m.dictado) return false;
+  const pal = palabras(m.dictado), k = claveMov(m), w = coinciden(pal, [m.categoria, m.razon, m.donde, m.donde2].join(' '));
+  return grupos(c => !c.dev === !m.devolucion && c.t === m.tipo)
+    .some(g => g.n > 1 && claveCombo(g) !== k && coinciden(pal, [g.c, g.r, g.d, g.d2].join(' ')) >= Math.max(1, w));
+}
 function alternativas(m) {
   if (m.tipo === 'Transferencia') return [];
   const k = claveMov(m);
@@ -405,12 +434,12 @@ function alternativas(m) {
   // Las de tu historial, solo si la IA dudó de QUÉ fue (no del monto ni de la cuenta) o armó una combinación que nunca usaste
   const dudaDeQue = (m.dudas || '').split(/\s*[;·]\s*/).some(d => d && !/monto|cuenta|pag[oó]|lleg/i.test(d));
   let parecidas = [];
-  if (dudaDeQue || vecesDe(m) === 0) {
+  if (dudaDeQue || vecesDe(m) === 0 || detalleSupuesto(m) || variasIgualDeParecidas(m)) {
     const pal = palabras(m.dictado || [m.categoria, m.razon, m.donde, m.donde2].join(' '));
     const hace = u => (Date.now() - new Date(u || '2000-01-01')) / 864e5;
     parecidas = todas.map(g => {
       const w = coinciden(pal, [g.c, g.r, g.d, g.d2].join(' '));
-      const p = w ? 2 * w + (norm(g.c) === norm(m.categoria) ? 1 : 0) : 0;
+      const p = w ? 2 * w + (norm(g.c) === norm(m.categoria) ? 1 : 0) + (norm(g.d) === norm(m.donde) ? 1 : 0) : 0;
       return [p + Math.log(1 + g.n) / 4 + (hace(g.u) < 60 ? 1 : 0), p, g];
     }).filter(x => x[1] >= 2).sort((a, b) => b[0] - a[0]).map(x => x[2]);
   }
