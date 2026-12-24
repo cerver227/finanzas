@@ -158,7 +158,10 @@ const VACIAS = new Set('que con por para los las del una uno unos unas como pero
 const apodos = () => Object.entries(L.cat?.apodos || {}).map(([k, v]) => [norm(k), v.map(norm)]);
 // En lo que contaste, un apodo corto cuenta como nombre solo después de "con", "de", "para"… ("vi" también es un verbo)
 const conNombres = t => apodos().reduce((s, [k, v]) => s.replace(new RegExp(`\\b(con|de|para|a|y|e|lo de) ${k}\\b`, 'g'), `$1 ${v[0]}`), norm(t));
-const palabras = t => unicos(conNombres(t).split(/[^a-z0-9ñ]+/).filter(w => w.length >= 3 && !VACIAS.has(w)));
+// "cené", "cenar" → Cena; "almorcé" → Almuerzo… (en la planilla van como sustantivo)
+const VERBOS = [[/^cen(e|o|ar|amos|aron|ando)$/, 'cena'], [/^almor[cz]/, 'almuerzo'], [/^merend/, 'merienda'], [/^desayun/, 'desayuno']];
+const sustantivo = w => (VERBOS.find(([re]) => re.test(w)) || [0, w])[1];
+const palabras = t => unicos(conNombres(t).split(/[^a-z0-9ñ]+/).map(sustantivo).filter(w => w.length >= 3 && !VACIAS.has(w)));
 // "cables" encaja con "Cable", "tele" con "televisión": misma raíz (5 letras, o la palabra entera si es más corta)
 function coinciden(pal, campos) {
   const cs = apodos().reduce((s, [k, v]) => s.split(/[^a-z0-9ñ]+/).includes(k) ? s + ' ' + v.join(' ') : s, norm(campos));
@@ -499,7 +502,9 @@ function porHistorial(m, cuantas) {
   }
   if (!m.donde && !m.donde2 && vecesDe(m) === 0) {
     const g = mismas.find(x => norm(x.r) === norm(m.razon) && x.n > 1);
-    if (g) return poner(g, [otrasDudas, 'no dijiste dónde: puse lo que más usás'].filter(Boolean).join('; '));
+    const otras = mismas.filter(x => x !== g && norm(x.r) === norm(m.razon) && x.n > 1).slice(0, 3)
+      .map(x => ({ categoria: x.c, razon: x.r, donde: x.d, donde2: x.d2 }));
+    if (g) return { ...poner(g, [otrasDudas, 'no dijiste dónde: puse lo que más usás'].filter(Boolean).join('; ')), opciones: [...m.opciones, ...otras].slice(0, 3) };
   }
   return m;
 }
