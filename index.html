@@ -135,18 +135,19 @@
     <div id="e-cuotas-wrap"><label class="lbl">Cuotas sin interés</label><input id="e-cuotas" inputmode="numeric" placeholder="Un pago"></div>
     <div id="e-clasif">
       <div class="row2">
-        <div><label class="lbl">Categoría</label><input id="e-categoria" list="dl-categoria" autocomplete="off"></div>
-        <div><label class="lbl">Razón</label><input id="e-razon" list="dl-razon" autocomplete="off"></div>
+        <div><label class="lbl">Categoría</label><input id="e-categoria" autocomplete="off"></div>
+        <div><label class="lbl">Razón</label><input id="e-razon" autocomplete="off"></div>
       </div>
       <div class="row2">
-        <div><label class="lbl">Dónde</label><input id="e-donde" list="dl-donde" autocomplete="off"></div>
-        <div><label class="lbl">Dónde 2</label><input id="e-donde2" list="dl-donde2" autocomplete="off"></div>
+        <div><label class="lbl">Dónde</label><input id="e-donde" autocomplete="off"></div>
+        <div><label class="lbl">Dónde 2</label><input id="e-donde2" autocomplete="off"></div>
       </div>
     </div>
     <div class="row2">
       <div><label class="lbl">Fecha</label><input type="date" id="e-fecha"></div>
-      <div><label class="lbl">Localidad</label><input id="e-localidad" list="dl-localidad" autocomplete="off"></div>
+      <div><label class="lbl">Localidad</label><input id="e-localidad" autocomplete="off"></div>
     </div>
+    <div class="opciones hidden" id="e-opciones"></div>
     <label class="lbl">Nota (va a la columna Notas)</label><input id="e-nota">
     <div style="margin-top:8px"><button class="chip small" id="e-revisar" type="button">🔎 Para revisar más adelante</button></div>
     <div class="small aviso hidden" id="e-dudas"></div>
@@ -156,8 +157,6 @@
     </div>
   </div>
 </div>
-<datalist id="dl-categoria"></datalist><datalist id="dl-razon"></datalist><datalist id="dl-donde"></datalist>
-<datalist id="dl-donde2"></datalist><datalist id="dl-localidad"></datalist>
 
 <script src="config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>

@@ -143,10 +143,6 @@ const combos = () => L.cat?.combos || [];
 const cuentas = () => L.cat?.cuentas?.length ? L.cat.cuentas : ['Efectivo', 'MP', 'Santander', 'Crédito', 'Mercado Crédito'];
 const localidadDef = () => L.cat?.localidades?.[0] || '';
 function unicos(lista) { const s = new Set(), out = []; for (const v of lista) if (v && !s.has(v)) { s.add(v); out.push(v); } return out; }
-function valoresDe(campo, filtro = {}) {
-  const ok = c => Object.entries(filtro).every(([k, v]) => !v || norm(c[k]) === norm(v));
-  return unicos(combos().filter(ok).sort((a, b) => b.n - a.n).map(c => c[campo]));
-}
 // La combinación más usada que coincide con lo que ya está puesto (para completar lo que falta)
 function mejorCombo(m) {
   const pares = [['t', m.tipo], ['c', m.categoria], ['r', m.razon], ['d', m.donde], ['d2', m.donde2]].filter(([, v]) => v);
@@ -163,10 +159,13 @@ const conNombres = t => apodos().reduce((s, [k, v]) => s.replace(new RegExp(`\\b
 const VERBOS = [[/^cen(e|o|ar|amos|aron|ando)$/, 'cena'], [/^almor[cz]/, 'almuerzo'], [/^merend/, 'merienda'], [/^desayun/, 'desayuno']];
 const sustantivo = w => (VERBOS.find(([re]) => re.test(w)) || [0, w])[1];
 const palabras = t => unicos(conNombres(t).split(/[^a-z0-9ñ]+/).map(sustantivo).filter(w => w.length >= 3 && !VACIAS.has(w)));
+// Palabras que en la planilla son lo mismo: si decís una, encaja con las otras
+const PARIENTES = [['fiesta', 'boliche', 'joda', 'bailar']];
+const parientes = w => PARIENTES.find(g => g.some(x => w === x || w === x + 's')) || null;
 // "cables" encaja con "Cable", "tele" con "televisión": misma raíz (5 letras, o la palabra entera si es más corta)
 function coinciden(pal, campos) {
   const cs = apodos().reduce((s, [k, v]) => s.split(/[^a-z0-9ñ]+/).includes(k) ? s + ' ' + v.join(' ') : s, norm(campos));
-  const ws = cs.split(/[^a-z0-9ñ]+/).filter(x => x.length >= 3);
+  const ws = cs.split(/[^a-z0-9ñ]+/).filter(x => x.length >= 3).flatMap(x => parientes(x) || [x]);
   const raiz = w => w.slice(0, Math.min(5, w.length));
   return pal.filter(w => ws.some(x => raiz(x) === raiz(w) && (x.length >= 4 || x === w))).length;
 }
@@ -501,6 +500,12 @@ function porHistorial(m, cuantas) {
     const g = mismas.find(x => norm(x.r) === norm(m.razon) && tiene(x, k) && x.n > 1);
     if (g) return { ...poner(g, otrasDudas), nota: new RegExp(`^(con |a |para )?(${[k, ...v].join('|')})\\.?$`).test(norm(m.nota)) ? '' : m.nota };
   }
+  // Salida a una fiesta/boliche/joda: si la fila no lo refleja y así lo anotás más seguido, va eso (y lo de la IA queda como opción)
+  const deFiesta = pal.filter(parientes);
+  if (cuantas === 1 && deFiesta.length && !coinciden(deFiesta, [m.razon, m.donde, m.donde2].join(' '))) {
+    const g = mismas.find(x => norm(x.r) === norm(m.razon) && x.n > 1 && coinciden(deFiesta, [x.d, x.d2].join(' ')));
+    if (g && g.n > vecesDe(m)) return { ...poner(g, otrasDudas), opciones: [{ categoria: m.categoria, razon: m.razon, donde: m.donde, donde2: m.donde2 }, ...m.opciones].slice(0, 3) };
+  }
   if (!m.donde && !m.donde2 && vecesDe(m) === 0) {
     const g = mismas.find(x => norm(x.r) === norm(m.razon) && x.n > 1);
     const otras = mismas.filter(x => x !== g && norm(x.r) === norm(m.razon) && x.n > 1).slice(0, 3)
@@ -625,19 +630,89 @@ function pintarEditor() {
   $('e-revisar').classList.toggle('on', !!E.revisar);
   $('e-destino-wrap').classList.toggle('hidden', !tr);
   $('e-clasif').classList.toggle('hidden', tr);
-  listas();
+  if (OP) pintarOpciones();
 }
-// Sugerencias de cada campo según lo que ya está elegido
-function listas() {
-  const f = { t: E.tipo, c: $('e-categoria').value, r: $('e-razon').value, d: $('e-donde').value };
-  const op = vs => vs.slice(0, 80).map(v => `<option value="${esc(v)}">`).join('');
-  $('dl-categoria').innerHTML = op(valoresDe('c', { t: f.t }));
-  $('dl-razon').innerHTML = op(valoresDe('r', { t: f.t, c: f.c }));
-  $('dl-donde').innerHTML = op(valoresDe('d', { t: f.t, c: f.c, r: f.r }));
-  $('dl-donde2').innerHTML = op(valoresDe('d2', { t: f.t, c: f.c, r: f.r, d: f.d }));
-  $('dl-localidad').innerHTML = op(L.cat?.localidades || []);
+// Al tocar Categoría, Razón, Dónde o Dónde 2 se abre la lista de TODO lo que anotaste ahí con lo que ya está elegido en los campos anteriores.
+// El primer toque muestra la lista sin teclado; con otro toque (o "Escribir otro") se escribe y la lista se va filtrando.
+const NIVELES = [['categoria', 'c'], ['razon', 'r'], ['donde', 'd'], ['donde2', 'd2']];
+let OP = null;   // { campo, escribiendo, sets }
+function contarValores(k, filtro) {
+  const ok = c => c.t === E.tipo && filtro.every(([kk, v]) => norm(c[kk]) === norm(v));
+  const g = new Map();
+  for (const c of combos()) {
+    if (!c[k] || !ok(c)) continue;
+    const x = g.get(norm(c[k])) || { v: c[k], n: 0, max: 0 };
+    x.n += c.n; if (c.n > x.max) { x.max = c.n; x.v = c[k]; }
+    g.set(norm(c[k]), x);
+  }
+  return [...g.values()].sort((a, b) => b.n - a.n || a.v.localeCompare(b.v));
 }
-['e-categoria', 'e-razon', 'e-donde'].forEach(id => $(id).addEventListener('input', listas));
+function opcionesDe(campo) {
+  if (campo === 'localidad') return { items: (L.cat?.localidades || []).map(v => ({ v })), titulo: 'Localidades', otras: [] };
+  const i = NIVELES.findIndex(n => n[0] === campo), k = NIVELES[i][1];
+  const filtro = NIVELES.slice(0, i).map(([c, kk]) => [kk, $('e-' + c).value.trim()]).filter(([, v]) => v);
+  const items = contarValores(k, filtro), de = filtro.map(([, v]) => v).join(' · ');
+  // En Dónde 2: si con ese Dónde hay poco para elegir, también los otros lugares de esa misma categoría y razón
+  let otras = [];
+  if (campo === 'donde2' && filtro.length === 3 && items.length < 4)
+    otras = grupos(c => c.t === E.tipo && norm(c.c) === norm(filtro[0][1]) && norm(c.r) === norm(filtro[1][1]) && norm(c.d) !== norm(filtro[2][1]))
+      .sort((a, b) => b.n - a.n).map(g => ({ v: g.d2, d: g.d, n: g.n }));
+  return { items, otras, titulo: !items.length ? `Nunca anotaste ${de}` : de ? `Lo que anotaste en ${de}` : 'Todo lo que anotaste',
+    tituloOtras: `Otros lugares de ${filtro.slice(0, 2).map(([, v]) => v).join(' · ')}` };
+}
+function pintarOpciones() {
+  const el = $('e-opciones'); if (!OP || !E) { el.classList.add('hidden'); return; }
+  const inp = $('e-' + OP.campo), o = opcionesDe(OP.campo);
+  const q = OP.filtrar ? norm(inp.value) : '', va = x => !q || norm([x.d, x.v].filter(Boolean).join(' ')).includes(q);
+  const its = o.items.filter(va), ots = o.otras.filter(va);
+  OP.sets = [...its, ...ots];
+  const chip = (x, i) => `<button type="button" class="chip small ${!x.d && norm(x.v) === norm(inp.value) ? 'on' : ''}" data-i="${i}">${esc([x.d, x.v].filter(Boolean).join(' · '))}${x.n ? ` <span class="veces">×${x.n}</span>` : ''}</button>`;
+  el.innerHTML = `<div class="small muted">${esc(q && !OP.sets.length ? 'Nada parecido: queda como lo escribas' : o.titulo)}</div>`
+    + (its.length ? `<div class="chips">${its.map(chip).join('')}</div>` : '')
+    + (ots.length ? `<div class="small muted otras">${esc(o.tituloOtras)}</div><div class="chips">${ots.map((x, i) => chip(x, its.length + i)).join('')}</div>` : '')
+    + (OP.escribiendo ? '' : '<div class="chips"><button type="button" class="chip small escribir" data-escribir="1">✎ Escribir otro</button></div>');
+  inp.closest('.row2').after(el);
+  el.classList.remove('hidden');
+}
+function abrirOpciones(campo) {
+  OP = { campo, escribiendo: false, filtrar: false, sets: [] };
+  $('e-opciones').scrollTop = 0; pintarOpciones();
+  setTimeout(() => { if (OP?.campo === campo) $('e-' + campo).closest('.row2').scrollIntoView({ block: 'start', behavior: 'smooth' }); }, 60);
+}
+function cerrarOpciones() { OP = null; $('e-opciones').classList.add('hidden'); $('modal').classList.remove('escribiendo'); }
+function escribirCampo() {
+  const campo = OP?.campo; if (!campo || OP.escribiendo) return;
+  const inp = $('e-' + campo);
+  OP.cambiando = true; inp.blur(); inp.inputMode = 'text'; inp.focus(); inp.select();
+  OP = { ...OP, escribiendo: true, cambiando: false };
+  $('modal').classList.add('escribiendo'); pintarOpciones();
+  setTimeout(() => $('e-' + campo).closest('.row2').scrollIntoView({ block: 'start' }), 300);
+}
+function elegirOpcion(x) {
+  const campo = OP.campo, inp = $('e-' + campo);
+  if (x.d) $('e-donde').value = x.d;
+  inp.value = x.v;
+  // Lo que sigue y nunca fue con esto se vacía (y abajo se completa con lo que más usás)
+  const i = NIVELES.findIndex(n => n[0] === campo);
+  if (i >= 0) for (let j = i + 1; j < NIVELES.length; j++) {
+    const filtro = NIVELES.slice(0, j).map(([c, k]) => [k, $('e-' + c).value.trim()]).filter(([, v]) => v);
+    if (!contarValores(NIVELES[j][1], filtro).some(y => norm(y.v) === norm($('e-' + NIVELES[j][0]).value))) $('e-' + NIVELES[j][0]).value = '';
+  }
+  cerrarOpciones(); inp.dispatchEvent(new Event('change')); inp.blur();
+}
+for (const campo of [...NIVELES.map(n => n[0]), 'localidad']) {
+  const inp = $('e-' + campo); inp.inputMode = 'none';
+  let recien = 0;
+  inp.addEventListener('focus', () => { if (OP?.cambiando) return; recien = Date.now(); abrirOpciones(campo); });
+  inp.addEventListener('click', () => { if (OP?.campo !== campo) { recien = Date.now(); abrirOpciones(campo); } else if (Date.now() - recien > 400) escribirCampo(); });
+  inp.addEventListener('input', () => { if (!OP) abrirOpciones(campo); OP.filtrar = true; pintarOpciones(); });
+  inp.addEventListener('blur', () => { if (OP?.cambiando) return; inp.inputMode = 'none'; if (OP?.campo === campo) cerrarOpciones(); });
+}
+$('e-opciones').addEventListener('mousedown', e => e.preventDefault());   // que tocar la lista no le saque el foco al campo
+$('e-opciones').addEventListener('click', e => {
+  const b = e.target.closest('.chip'); if (!b || !OP) return;
+  if (b.dataset.escribir) escribirCampo(); else elegirOpcion(OP.sets[+b.dataset.i]);
+});
 // Al elegir categoría/razón/dónde, completa lo que falta con tu combinación más usada
 ['e-categoria', 'e-razon', 'e-donde', 'e-donde2'].forEach(id => $(id).addEventListener('change', () => {
   leerEditor();
@@ -659,7 +734,7 @@ $('e-tipo').onclick = e => {
   for (const k of ['categoria', 'razon', 'donde', 'donde2']) $('e-' + k).value = E[k];
   pintarEditor();
 };
-const cerrarEditor = () => { $('modal').classList.add('hidden'); E = null; };
+const cerrarEditor = () => { cerrarOpciones(); $('modal').classList.add('hidden'); E = null; };
 $('e-cerrar').onclick = cerrarEditor;
 $('modal').onclick = e => { if (e.target.id === 'modal') cerrarEditor(); };
 $('e-ok').onclick = () => {
